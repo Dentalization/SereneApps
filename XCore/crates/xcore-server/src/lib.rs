@@ -1,3 +1,4 @@
+pub mod access_policy;
 pub mod auth;
 pub mod config;
 pub mod error;
