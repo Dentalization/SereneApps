@@ -18,13 +18,14 @@ xcore-imaging = { path = "crates/xcore-imaging" }
 xcore-report = { path = "crates/xcore-report" }
 
 argon2 = "0.5"
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 byteorder = "1"
 chrono = { version = "0.4", features = ["serde"] }
 dicom-core = "0.8"
 dicom-dictionary-std = "0.8"
 dicom-object = "0.8"
 dotenvy = "0.15"
+flate2 = "1"
 hex = "0.4"
 http-body-util = "0.1"
 jsonwebtoken = "9"

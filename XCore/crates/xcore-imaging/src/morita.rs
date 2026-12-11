@@ -281,7 +281,8 @@ pub fn load_jm_volume_normalized(
         }
     }
 
-    if valid_samples.is_empty() {
+    if valid_samples.len() < 2 {
+        valid_samples.clear();
         for x in 0..nx {
             for y in 0..ny {
                 for z in 0..nz {

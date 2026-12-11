@@ -1,6 +1,7 @@
 pub mod access_policy;
 pub mod auth;
 pub mod config;
+pub mod conversion;
 pub mod error;
 pub mod patients;
 pub mod storage_quota;
@@ -17,6 +18,7 @@ use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::config::ServerConfig;
+use crate::conversion::ConversionManager;
 use crate::error::ApiError;
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
@@ -29,6 +31,7 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateE
 pub struct AppState {
     pub config: Arc<ServerConfig>,
     pub db: Option<PgPool>,
+    pub conversions: ConversionManager,
 }
 
 impl AppState {
@@ -36,6 +39,7 @@ impl AppState {
         Self {
             config: Arc::new(config),
             db,
+            conversions: ConversionManager::new(),
         }
     }
 
@@ -75,6 +79,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/storage/quota", get(storage_quota::get_storage_quota))
         .route("/api/v1/x-core/storage", get(storage_quota::get_storage_quota))
+        .route("/ws/conversion-status", get(conversion::ws_conversion_status))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
