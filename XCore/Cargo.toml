@@ -19,10 +19,17 @@ xcore-report = { path = "crates/xcore-report" }
 
 argon2 = "0.5"
 axum = "0.8"
+byteorder = "1"
 chrono = { version = "0.4", features = ["serde"] }
+dicom-core = "0.8"
+dicom-dictionary-std = "0.8"
+dicom-object = "0.8"
 dotenvy = "0.15"
+hex = "0.4"
 http-body-util = "0.1"
 jsonwebtoken = "9"
+md-5 = "0.10"
+rayon = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["chrono", "json", "macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-ring-webpki", "uuid"] }
@@ -33,3 +40,4 @@ tower-http = { version = "0.6", features = ["cors", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+walkdir = "2"

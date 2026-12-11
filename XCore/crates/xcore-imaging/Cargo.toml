@@ -3,3 +3,19 @@ name = "xcore-imaging"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+byteorder.workspace = true
+dicom-core.workspace = true
+dicom-dictionary-std.workspace = true
+dicom-object.workspace = true
+hex.workspace = true
+md-5.workspace = true
+rayon.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+walkdir.workspace = true
+xcore-domain.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true
