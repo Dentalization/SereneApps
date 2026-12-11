@@ -5,7 +5,7 @@ use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 use xcore_server::config::ServerConfig;
-use xcore_server::{build_router, AppState};
+use xcore_server::{build_router, run_migrations, AppState};
 
 #[tokio::main]
 async fn main() {
@@ -29,6 +29,10 @@ async fn main() {
         {
             Ok(pool) => {
                 tracing::info!("connected to PostgreSQL");
+                if let Err(err) = run_migrations(&pool).await {
+                    tracing::error!(error = %err, "database migration failed");
+                    std::process::exit(1);
+                }
                 Some(pool)
             }
             Err(err) => {

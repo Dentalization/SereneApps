@@ -13,9 +13,13 @@ name = "xcore-server"
 path = "src/main.rs"
 
 [dependencies]
+argon2.workspace = true
 axum.workspace = true
+chrono.workspace = true
 dotenvy.workspace = true
+jsonwebtoken.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tower-http.workspace = true
@@ -27,5 +31,5 @@ xcore-report.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true
-serde_json.workspace = true
 tower.workspace = true
+uuid.workspace = true

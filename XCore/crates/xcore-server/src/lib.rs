@@ -1,10 +1,15 @@
+pub mod access_policy;
+pub mod auth;
 pub mod config;
+pub mod error;
+pub mod patients;
+pub mod storage_quota;
 
 use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::{header, HeaderValue, Method};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
 use sqlx::PgPool;
@@ -12,6 +17,13 @@ use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::config::ServerConfig;
+use crate::error::ApiError;
+
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
+
+pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
+    MIGRATOR.run(pool).await
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -25,6 +37,12 @@ impl AppState {
             config: Arc::new(config),
             db,
         }
+    }
+
+    pub fn require_db(&self) -> Result<&PgPool, ApiError> {
+        self.db.as_ref().ok_or_else(|| {
+            ApiError::service_unavailable("database_unavailable", "Database connection unavailable")
+        })
     }
 }
 
@@ -42,6 +60,21 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .route("/api/v1/health", get(health_check))
+        .route("/api/v1/auth/register", post(auth::register))
+        .route("/api/v1/auth/login", post(auth::login))
+        .route("/api/v1/auth/me", get(auth::me))
+        .route(
+            "/api/v1/patients",
+            get(patients::list_patients).post(patients::create_patient),
+        )
+        .route(
+            "/api/v1/patients/{id}",
+            get(patients::get_patient)
+                .patch(patients::update_patient)
+                .delete(patients::delete_patient),
+        )
+        .route("/api/v1/storage/quota", get(storage_quota::get_storage_quota))
+        .route("/api/v1/x-core/storage", get(storage_quota::get_storage_quota))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
