@@ -1,0 +1,14 @@
+[package]
+name = "xcore-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "xcore-server"
+path = "src/main.rs"
+
+[dependencies]
+xcore-domain.workspace = true
+xcore-imaging.workspace = true
+xcore-report.workspace = true

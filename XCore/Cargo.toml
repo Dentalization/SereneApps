@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/xcore-domain",
+    "crates/xcore-imaging",
+    "crates/xcore-report",
+    "crates/xcore-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "PROPRIETARY"
+
+[workspace.dependencies]
+xcore-domain = { path = "crates/xcore-domain" }
+xcore-imaging = { path = "crates/xcore-imaging" }
+xcore-report = { path = "crates/xcore-report" }
