@@ -1,0 +1,83 @@
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use sqlx::postgres::PgPoolOptions;
+use tokio::net::TcpListener;
+use tracing_subscriber::EnvFilter;
+use xcore_server::config::ServerConfig;
+use xcore_server::{build_router, AppState};
+
+#[tokio::main]
+async fn main() {
+    let _ = dotenvy::dotenv();
+
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info,xcore_server=debug,tower_http=debug")),
+        )
+        .init();
+
+    let config = ServerConfig::from_env();
+
+    let db = match &config.database_url {
+        Some(url) => match PgPoolOptions::new()
+            .max_connections(10)
+            .acquire_timeout(Duration::from_secs(3))
+            .connect(url)
+            .await
+        {
+            Ok(pool) => {
+                tracing::info!("connected to PostgreSQL");
+                Some(pool)
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "PostgreSQL unavailable at startup; continuing in degraded mode");
+                None
+            }
+        },
+        None => {
+            tracing::warn!("DATABASE_URL is not set; starting without database pool");
+            None
+        }
+    };
+
+    let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
+    let app = build_router(AppState::new(config, db));
+
+    let listener = TcpListener::bind(addr)
+        .await
+        .expect("failed to bind TCP listener");
+
+    tracing::info!(%addr, "xcore-server listening");
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .expect("axum server terminated unexpectedly");
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut signal) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            signal.recv().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+
+    tracing::info!("shutdown signal received");
+}
