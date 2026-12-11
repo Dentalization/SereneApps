@@ -1,0 +1,427 @@
+use std::path::{Path, PathBuf};
+
+use axum::extract::{FromRequestParts, Path as AxumPath, Query, State};
+use axum::http::request::Parts;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use sqlx::{FromRow, PgPool};
+use xcore_domain::access_policy::StudyAction;
+use xcore_domain::models::{SliceAxis, SourceKind};
+use xcore_imaging::dicom::scan_study_directory;
+use xcore_imaging::mmap_slice::{BoneDensityHistogram, MmapVolume, WindowLevel};
+use xcore_imaging::sr::{extract_structured_reports, StructuredReportResponse};
+use xcore_imaging::types::SeriesClassification;
+use xcore_imaging::vti::{safe_series_uid, QualityPreset};
+
+use crate::access_policy::{require_study_access, validate_public_share_token};
+use crate::auth::AuthenticatedUser;
+use crate::error::ApiError;
+use crate::AppState;
+
+pub struct OptionalAuthUser(pub Option<AuthenticatedUser>);
+
+impl FromRequestParts<AppState> for OptionalAuthUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        if !parts.headers.contains_key(header::AUTHORIZATION) {
+            return Ok(Self(None));
+        }
+        let user = AuthenticatedUser::from_request_parts(parts, state).await?;
+        Ok(Self(Some(user)))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImagingQuery {
+    #[serde(default)]
+    pub series_uid: Option<String>,
+    #[serde(default)]
+    pub share_token: Option<String>,
+    #[serde(default)]
+    pub wc: Option<f32>,
+    #[serde(default)]
+    pub ww: Option<f32>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct InstanceEntryResponse {
+    pub sop_instance_uid: Option<String>,
+    pub instance_number: Option<i32>,
+    pub frame_index: Option<i32>,
+    pub image_index: i32,
+    pub source_kind: SourceKind,
+    pub source_path: String,
+    pub source_instance_key: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SeriesInstancesResponse {
+    pub study_id: String,
+    pub series_uid: String,
+    pub total: usize,
+    pub instances: Vec<InstanceEntryResponse>,
+}
+
+#[derive(Debug, FromRow)]
+struct StudyFolderRow {
+    id: i64,
+    folder_name: String,
+}
+
+async fn resolve_authorized_study_dir(
+    pool: &PgPool,
+    storage_root: &Path,
+    study_key: &str,
+    auth_user: Option<&AuthenticatedUser>,
+    share_token: Option<&str>,
+) -> Result<(i64, PathBuf), ApiError> {
+    let row = if let Ok(numeric_id) = study_key.parse::<i64>() {
+        sqlx::query_as::<_, StudyFolderRow>(
+            "SELECT id, folder_name FROM imaging_studies WHERE id = $1",
+        )
+        .bind(numeric_id)
+        .fetch_optional(pool)
+        .await?
+    } else {
+        sqlx::query_as::<_, StudyFolderRow>(
+            "SELECT id, folder_name FROM imaging_studies WHERE folder_name = $1 LIMIT 1",
+        )
+        .bind(study_key)
+        .fetch_optional(pool)
+        .await?
+    }
+    .ok_or_else(|| ApiError::not_found("study_not_found", "Study not found"))?;
+
+    if let Some(token) = share_token.map(str::trim).filter(|s| !s.is_empty()) {
+        let share = validate_public_share_token(pool, token).await?;
+        if share.study_id != row.id {
+            return Err(ApiError::forbidden(
+                "share_study_mismatch",
+                "Share token does not grant access to this study",
+            ));
+        }
+    } else if let Some(user) = auth_user {
+        require_study_access(pool, user, row.id, StudyAction::Read).await?;
+    } else {
+        return Err(ApiError::unauthorized(
+            "token_required",
+            "Authentication or a valid share_token is required",
+        ));
+    }
+
+    if row.folder_name.contains("..")
+        || row.folder_name.contains('/')
+        || row.folder_name.contains('\\')
+    {
+        return Err(ApiError::bad_request(
+            "invalid_study_folder",
+            "Invalid study folder name",
+        ));
+    }
+
+    let study_dir = storage_root.join(&row.folder_name);
+    if !study_dir.exists() || !study_dir.is_dir() {
+        return Err(ApiError::not_found(
+            "study_files_not_found",
+            "Study imaging directory not found on disk",
+        ));
+    }
+
+    Ok((row.id, study_dir))
+}
+
+async fn resolve_or_build_volume_meta(
+    state: &AppState,
+    study_id: i64,
+    study_dir: &Path,
+    requested_series_uid: Option<&str>,
+) -> Result<PathBuf, ApiError> {
+    if let Some(uid) = requested_series_uid {
+        let meta_path = study_dir.join(format!("volume_{}.meta.json", safe_series_uid(uid)));
+        if meta_path.exists() {
+            return Ok(meta_path);
+        }
+    } else if let Ok(entries) = std::fs::read_dir(study_dir) {
+        let mut metas: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("volume_") && n.ends_with(".meta.json"))
+            })
+            .collect();
+        metas.sort();
+        if let Some(first) = metas.into_iter().next() {
+            return Ok(first);
+        }
+    }
+
+    let study_dir_owned = study_dir.to_path_buf();
+    let scanned = tokio::task::spawn_blocking(move || scan_study_directory(&study_dir_owned))
+        .await
+        .map_err(|e| ApiError::internal(format!("Scan task failed: {e}")))?
+        .map_err(|e| ApiError::bad_request("scan_failed", e.to_string()))?;
+
+    let target_series = match requested_series_uid {
+        Some(uid) => scanned.series.into_iter().find(|s| s.series_uid == uid),
+        None => scanned
+            .series
+            .into_iter()
+            .find(|s| s.classification == SeriesClassification::ThreeD),
+    }
+    .ok_or_else(|| ApiError::not_found("volume_series_not_found", "3D volume series not found"))?;
+
+    let converted = state
+        .conversions
+        .convert_study_series(
+            study_id.to_string(),
+            study_dir.to_path_buf(),
+            target_series,
+            QualityPreset::Standard,
+        )
+        .await
+        .map_err(|e| ApiError::internal(format!("Volume conversion failed: {e}")))?;
+
+    Ok(converted.meta_path)
+}
+
+fn parse_slice_axis(view: &str) -> Result<SliceAxis, ApiError> {
+    match view.trim().to_lowercase().as_str() {
+        "axial" => Ok(SliceAxis::Axial),
+        "coronal" => Ok(SliceAxis::Coronal),
+        "sagittal" => Ok(SliceAxis::Sagittal),
+        _ => Err(ApiError::bad_request(
+            "invalid_view",
+            "view must be axial, coronal, or sagittal",
+        )),
+    }
+}
+
+pub async fn stream_slice(
+    State(state): State<AppState>,
+    OptionalAuthUser(auth_user): OptionalAuthUser,
+    AxumPath((study_key, view, index)): AxumPath<(String, String, i64)>,
+    Query(query): Query<ImagingQuery>,
+) -> Result<Response, ApiError> {
+    let axis = parse_slice_axis(&view)?;
+    if index < 0 {
+        return Err(ApiError::bad_request(
+            "slice_index_out_of_bounds",
+            "Slice index must be non-negative",
+        ));
+    }
+
+    let pool = state.require_db()?;
+    let (study_id, study_dir) = resolve_authorized_study_dir(
+        pool,
+        &state.config.storage_root,
+        &study_key,
+        auth_user.as_ref(),
+        query.share_token.as_deref(),
+    )
+    .await?;
+
+    let meta_path =
+        resolve_or_build_volume_meta(&state, study_id, &study_dir, query.series_uid.as_deref())
+            .await?;
+
+    let wl = WindowLevel {
+        center: query.wc.unwrap_or(0.5),
+        width: query.ww.unwrap_or(1.0),
+    };
+    let idx_usize = index as usize;
+
+    let (jpeg_bytes, spacing, slice_thickness) = tokio::task::spawn_blocking(move || {
+        let vol = MmapVolume::open(&meta_path)?;
+        let jpeg = vol.render_slice_jpeg(axis, idx_usize, wl)?;
+        Ok::<_, xcore_imaging::error::ImagingError>((jpeg, vol.meta.spacing[0], vol.meta.spacing[2]))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Slice task failed: {e}")))?
+    .map_err(|e| {
+        let msg = e.to_string();
+        if msg.contains("out of bounds") {
+            ApiError::bad_request("slice_index_out_of_bounds", msg)
+        } else {
+            ApiError::internal(msg)
+        }
+    })?;
+
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+    if let Ok(v) = HeaderValue::from_str(&spacing.to_string()) {
+        headers.insert("X-Pixel-Spacing", v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&slice_thickness.to_string()) {
+        headers.insert("X-Slice-Thickness", v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&index.to_string()) {
+        headers.insert("X-Slice-Index", v);
+    }
+    headers.insert("X-View-Type", HeaderValue::from_static(axis.as_str()));
+
+    Ok((StatusCode::OK, headers, jpeg_bytes).into_response())
+}
+
+pub async fn get_volume_preview(
+    State(state): State<AppState>,
+    OptionalAuthUser(auth_user): OptionalAuthUser,
+    AxumPath(study_key): AxumPath<String>,
+    Query(query): Query<ImagingQuery>,
+) -> Result<Response, ApiError> {
+    let pool = state.require_db()?;
+    let (study_id, study_dir) = resolve_authorized_study_dir(
+        pool,
+        &state.config.storage_root,
+        &study_key,
+        auth_user.as_ref(),
+        query.share_token.as_deref(),
+    )
+    .await?;
+
+    let meta_path =
+        resolve_or_build_volume_meta(&state, study_id, &study_dir, query.series_uid.as_deref())
+            .await?;
+
+    let png_bytes = tokio::task::spawn_blocking(move || {
+        let vol = MmapVolume::open(&meta_path)?;
+        vol.render_middle_axial_preview_png()
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Preview task failed: {e}")))?
+    .map_err(|e| ApiError::internal(e.to_string()))?;
+
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=300"),
+    );
+
+    Ok((StatusCode::OK, headers, png_bytes).into_response())
+}
+
+pub async fn get_density_histogram(
+    State(state): State<AppState>,
+    OptionalAuthUser(auth_user): OptionalAuthUser,
+    AxumPath(study_key): AxumPath<String>,
+    Query(query): Query<ImagingQuery>,
+) -> Result<Json<BoneDensityHistogram>, ApiError> {
+    let pool = state.require_db()?;
+    let (study_id, study_dir) = resolve_authorized_study_dir(
+        pool,
+        &state.config.storage_root,
+        &study_key,
+        auth_user.as_ref(),
+        query.share_token.as_deref(),
+    )
+    .await?;
+
+    let meta_path =
+        resolve_or_build_volume_meta(&state, study_id, &study_dir, query.series_uid.as_deref())
+            .await?;
+
+    let histogram = tokio::task::spawn_blocking(move || {
+        let vol = MmapVolume::open(&meta_path)?;
+        Ok::<_, xcore_imaging::error::ImagingError>(vol.compute_bone_density_histogram())
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Histogram task failed: {e}")))?
+    .map_err(|e| ApiError::internal(e.to_string()))?;
+
+    Ok(Json(histogram))
+}
+
+pub async fn get_series_instances(
+    State(state): State<AppState>,
+    OptionalAuthUser(auth_user): OptionalAuthUser,
+    AxumPath((study_key, series_uid)): AxumPath<(String, String)>,
+    Query(query): Query<ImagingQuery>,
+) -> Result<Json<SeriesInstancesResponse>, ApiError> {
+    let pool = state.require_db()?;
+    let (_study_id, study_dir) = resolve_authorized_study_dir(
+        pool,
+        &state.config.storage_root,
+        &study_key,
+        auth_user.as_ref(),
+        query.share_token.as_deref(),
+    )
+    .await?;
+
+    let dir_clone = study_dir.clone();
+    let scanned = tokio::task::spawn_blocking(move || scan_study_directory(&dir_clone))
+        .await
+        .map_err(|e| ApiError::internal(format!("Scan task failed: {e}")))?
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+
+    let series = scanned
+        .series
+        .into_iter()
+        .find(|s| s.series_uid == series_uid)
+        .ok_or_else(|| ApiError::not_found("series_not_found", "Series not found in study"))?;
+
+    let source_kind = series.source_kind;
+    let instances: Vec<InstanceEntryResponse> = series
+        .instances
+        .into_iter()
+        .map(|inst| {
+            let rel = inst
+                .file_path
+                .strip_prefix(&study_dir)
+                .unwrap_or(&inst.file_path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            InstanceEntryResponse {
+                sop_instance_uid: inst.sop_instance_uid,
+                instance_number: inst.instance_number,
+                frame_index: inst.frame_index,
+                image_index: inst.image_index,
+                source_kind,
+                source_path: rel,
+                source_instance_key: inst.source_instance_key.0,
+                width: inst.columns,
+                height: inst.rows,
+            }
+        })
+        .collect();
+
+    Ok(Json(SeriesInstancesResponse {
+        study_id: study_key,
+        series_uid,
+        total: instances.len(),
+        instances,
+    }))
+}
+
+pub async fn get_structured_report(
+    State(state): State<AppState>,
+    OptionalAuthUser(auth_user): OptionalAuthUser,
+    AxumPath(study_key): AxumPath<String>,
+    Query(query): Query<ImagingQuery>,
+) -> Result<Json<StructuredReportResponse>, ApiError> {
+    let pool = state.require_db()?;
+    let (_study_id, study_dir) = resolve_authorized_study_dir(
+        pool,
+        &state.config.storage_root,
+        &study_key,
+        auth_user.as_ref(),
+        query.share_token.as_deref(),
+    )
+    .await?;
+
+    let report = tokio::task::spawn_blocking(move || extract_structured_reports(&study_dir))
+        .await
+        .map_err(|e| ApiError::internal(format!("SR extraction failed: {e}")))?
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+
+    Ok(Json(report))
+}

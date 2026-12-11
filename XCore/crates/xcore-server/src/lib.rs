@@ -1,7 +1,9 @@
 pub mod access_policy;
 pub mod auth;
 pub mod config;
+pub mod conversion;
 pub mod error;
+pub mod imaging;
 pub mod patients;
 pub mod storage_quota;
 
@@ -17,6 +19,7 @@ use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::config::ServerConfig;
+use crate::conversion::ConversionManager;
 use crate::error::ApiError;
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
@@ -29,6 +32,7 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateE
 pub struct AppState {
     pub config: Arc<ServerConfig>,
     pub db: Option<PgPool>,
+    pub conversions: ConversionManager,
 }
 
 impl AppState {
@@ -36,6 +40,7 @@ impl AppState {
         Self {
             config: Arc::new(config),
             db,
+            conversions: ConversionManager::new(),
         }
     }
 
@@ -75,6 +80,41 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/storage/quota", get(storage_quota::get_storage_quota))
         .route("/api/v1/x-core/storage", get(storage_quota::get_storage_quota))
+        .route(
+            "/stream/{study_id}/{view}/{index}",
+            get(imaging::stream_slice),
+        )
+        .route(
+            "/api/v1/x-core/stream-slice/{study_id}/{view}/{index}",
+            get(imaging::stream_slice),
+        )
+        .route("/preview/{study_id}", get(imaging::get_volume_preview))
+        .route(
+            "/api/v1/x-core/preview/{study_id}",
+            get(imaging::get_volume_preview),
+        )
+        .route(
+            "/density-histogram/{study_id}",
+            get(imaging::get_density_histogram),
+        )
+        .route(
+            "/api/v1/x-core/density-histogram/{study_id}",
+            get(imaging::get_density_histogram),
+        )
+        .route(
+            "/instances/{study_id}/{series_uid}",
+            get(imaging::get_series_instances),
+        )
+        .route(
+            "/api/v1/x-core/studies/{study_id}/series/{series_uid}/instances",
+            get(imaging::get_series_instances),
+        )
+        .route("/sr/{study_id}", get(imaging::get_structured_report))
+        .route(
+            "/api/v1/x-core/sr/{study_id}",
+            get(imaging::get_structured_report),
+        )
+        .route("/ws/conversion-status", get(conversion::ws_conversion_status))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
