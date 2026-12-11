@@ -66,6 +66,15 @@ impl ApiError {
         }
     }
 
+    pub fn payload_too_large(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::PAYLOAD_TOO_LARGE,
+            code,
+            message: message.into(),
+            details: None,
+        }
+    }
+
     pub fn service_unavailable(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::SERVICE_UNAVAILABLE,

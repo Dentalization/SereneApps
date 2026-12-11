@@ -2,6 +2,8 @@ pub mod access_policy;
 pub mod auth;
 pub mod config;
 pub mod error;
+pub mod patients;
+pub mod storage_quota;
 
 use std::sync::Arc;
 
@@ -61,6 +63,18 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/auth/register", post(auth::register))
         .route("/api/v1/auth/login", post(auth::login))
         .route("/api/v1/auth/me", get(auth::me))
+        .route(
+            "/api/v1/patients",
+            get(patients::list_patients).post(patients::create_patient),
+        )
+        .route(
+            "/api/v1/patients/{id}",
+            get(patients::get_patient)
+                .patch(patients::update_patient)
+                .delete(patients::delete_patient),
+        )
+        .route("/api/v1/storage/quota", get(storage_quota::get_storage_quota))
+        .route("/api/v1/x-core/storage", get(storage_quota::get_storage_quota))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
