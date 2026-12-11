@@ -1,10 +1,12 @@
+pub mod auth;
 pub mod config;
+pub mod error;
 
 use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::{header, HeaderValue, Method};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
 use sqlx::PgPool;
@@ -12,6 +14,7 @@ use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::config::ServerConfig;
+use crate::error::ApiError;
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 
@@ -32,6 +35,12 @@ impl AppState {
             db,
         }
     }
+
+    pub fn require_db(&self) -> Result<&PgPool, ApiError> {
+        self.db.as_ref().ok_or_else(|| {
+            ApiError::service_unavailable("database_unavailable", "Database connection unavailable")
+        })
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -48,6 +57,9 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .route("/api/v1/health", get(health_check))
+        .route("/api/v1/auth/register", post(auth::register))
+        .route("/api/v1/auth/login", post(auth::login))
+        .route("/api/v1/auth/me", get(auth::me))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
