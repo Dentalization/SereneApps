@@ -3,6 +3,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Serialize;
 use xcore_domain::error::DomainError;
+use xcore_report::error::ReportError;
 
 #[derive(Debug)]
 pub struct ApiError {
@@ -106,6 +107,18 @@ impl From<DomainError> for ApiError {
             } else {
                 Some(err.details)
             },
+        }
+    }
+}
+
+impl From<ReportError> for ApiError {
+    fn from(err: ReportError) -> Self {
+        let status = StatusCode::from_u16(err.status).unwrap_or(StatusCode::BAD_REQUEST);
+        Self {
+            status,
+            code: err.code,
+            message: err.message,
+            details: err.details.map(|v| vec![v.to_string()]),
         }
     }
 }

@@ -13,6 +13,9 @@ use xcore_domain::analysis_case::{
     validate_case_items, validate_finding_annotation_links, CaseItemInput, ValidatedCaseItem,
 };
 use xcore_domain::models::{ClinicRole, StructuredFinding};
+use xcore_report::fingerprint::{
+    resolve_render_freshness, FingerprintAnnotation, FingerprintItem,
+};
 
 use crate::access_policy::{actor_from_user, require_patient_access, require_study_access};
 use crate::auth::AuthenticatedUser;
@@ -108,6 +111,26 @@ pub struct CaseItemDbRow {
     pub updated_at: DateTime<Utc>,
 }
 
+impl CaseItemDbRow {
+    pub fn to_fingerprint_item(&self, structured_findings: Vec<StructuredFinding>) -> FingerprintItem {
+        FingerprintItem {
+            id: self.id,
+            study_id: self.study_id,
+            series_uid: self.series_uid.clone(),
+            sop_instance_uid: self.sop_instance_uid.clone(),
+            instance_number: self.instance_number,
+            frame_index: self.frame_index,
+            image_index: self.image_index,
+            source_instance_key: self.source_instance_key.clone(),
+            viewer_type: self.viewer_type.clone(),
+            radiograph_type: self.radiograph_type.clone(),
+            tooth_numbers: self.tooth_numbers.clone(),
+            findings: self.findings.clone(),
+            structured_findings,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct ReportSummaryRow {
     pub id: Uuid,
@@ -156,6 +179,64 @@ fn normalize_clinical_data(val: Option<Value>) -> Result<Value, ApiError> {
             "clinical_data must be a JSON object",
         )),
     }
+}
+
+#[derive(Debug, Clone, FromRow)]
+struct ScopedAnnotationRow {
+    id: String,
+    annotation_type: String,
+    coordinates: Value,
+    label: Option<String>,
+    color: Option<String>,
+    metadata: Value,
+    slice_axis: Option<String>,
+    slice_index: Option<i32>,
+}
+
+pub async fn load_scoped_annotations_for_fingerprint(
+    pool: &PgPool,
+    study_id: i64,
+    series_uid: &str,
+    viewer_type: &str,
+    source_instance_key: &str,
+) -> Result<Vec<FingerprintAnnotation>, ApiError> {
+    let legacy_key = format!("series:{series_uid}:legacy");
+    let rows = sqlx::query_as::<_, ScopedAnnotationRow>(
+        r#"
+        SELECT id, type AS annotation_type, coordinates, label, color, metadata, slice_axis, slice_index
+        FROM study_annotations
+        WHERE study_id = $1
+          AND series_uid = $2
+          AND viewer_type = $3
+          AND (
+              source_instance_key = $4
+              OR source_instance_key IS NULL
+              OR source_instance_key = $5
+          )
+        ORDER BY id ASC
+        "#,
+    )
+    .bind(study_id)
+    .bind(series_uid)
+    .bind(viewer_type)
+    .bind(source_instance_key)
+    .bind(&legacy_key)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| FingerprintAnnotation {
+            id: r.id,
+            annotation_type: r.annotation_type,
+            coordinates: r.coordinates,
+            label: r.label,
+            color: r.color,
+            metadata: r.metadata,
+            slice_axis: r.slice_axis,
+            slice_index: r.slice_index,
+        })
+        .collect())
 }
 
 pub async fn load_scoped_annotation_ids(
@@ -357,11 +438,37 @@ pub async fn load_case_detail_json(pool: &PgPool, case_id: Uuid) -> Result<Value
         .fetch_optional(pool)
         .await?;
 
+        let structured_findings: Vec<StructuredFinding> =
+            serde_json::from_value(item.structured_findings.clone()).unwrap_or_default();
+        let scoped_annotations = load_scoped_annotations_for_fingerprint(
+            pool,
+            item.study_id,
+            &item.series_uid,
+            &item.viewer_type,
+            &item.source_instance_key,
+        )
+        .await?;
+        let fp_item = item.to_fingerprint_item(structured_findings);
+        let freshness = resolve_render_freshness(
+            &fp_item,
+            &scoped_annotations,
+            annotated.as_ref().map(|r| r.analysis_fingerprint.as_str()),
+            item.render_storage_path.as_deref(),
+        );
+
         let mut item_val = serde_json::to_value(&item).unwrap_or_else(|_| json!({}));
         if let Some(obj) = item_val.as_object_mut() {
             obj.insert(
                 "report_renders".to_string(),
                 json!({ "annotated": annotated, "clean": clean }),
+            );
+            obj.insert(
+                "render_status".to_string(),
+                serde_json::to_value(&freshness).unwrap_or_else(|_| json!({})),
+            );
+            obj.insert(
+                "analysis_fingerprint".to_string(),
+                json!(freshness.current_fingerprint),
             );
         }
         hydrated_items.push(item_val);

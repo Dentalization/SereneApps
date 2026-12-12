@@ -1,5 +1,6 @@
 pub mod access_policy;
 pub mod analysis_cases;
+pub mod analysis_renders;
 pub mod annotations;
 pub mod auth;
 pub mod config;
@@ -132,6 +133,15 @@ pub fn build_router(state: AppState) -> Router {
             get(analysis_cases::get_case)
                 .put(analysis_cases::update_case)
                 .delete(analysis_cases::delete_case),
+        )
+        .route(
+            "/api/v1/x-core/analysis-cases/{case_id}/items/{item_id}/render",
+            axum::routing::put(analysis_renders::save_case_item_render)
+                .layer(DefaultBodyLimit::max(40 * 1024 * 1024)),
+        )
+        .route(
+            "/api/v1/x-core/analysis-cases/{case_id}/items/{item_id}/renders/{render_id}",
+            get(analysis_renders::get_case_item_render),
         )
         .route(
             "/api/v1/x-core/studies/{id}/patient",

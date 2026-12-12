@@ -32,5 +32,7 @@ xcore-imaging.workspace = true
 xcore-report.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 http-body-util.workspace = true
+image.workspace = true
 tower.workspace = true
