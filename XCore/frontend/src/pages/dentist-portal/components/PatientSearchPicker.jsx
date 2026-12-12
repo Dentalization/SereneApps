@@ -71,10 +71,10 @@ const PatientSearchPicker = ({ selectedPatient, onSelect }) => {
         {!loading && !error && patients.length === 0 && (
           <div className="rounded-xl border border-dashed border-primary/15 p-6 text-center">
             <p className="text-sm font-semibold text-primary">
-              {query.trim() ? 'Pasien tidak ditemukan' : 'Belum ada pasien yang terhubung'}
+              {query.trim() ? 'Pasien tidak ditemukan' : 'Belum ada pasien terdaftar'}
             </p>
             <p className="mt-1 text-xs text-secondary">
-              Daftar ini hanya menampilkan pasien yang pernah memiliki appointment dengan Anda.
+              Tambahkan pasien di menu Patients atau cari berdasarkan nama, MRN, maupun referensi eksternal.
             </p>
           </div>
         )}

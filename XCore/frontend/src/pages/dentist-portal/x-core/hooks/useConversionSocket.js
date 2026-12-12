@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { PY_API_BASE } from '../../../../config/api';
+import { PY_API_BASE, WS_BASE_URL } from '../../../../config/api';
 
 function buildConversionSocketUrl() {
-    // In local dev, bypass Vite WS proxy for conversion socket to reduce proxy reset noise.
+    if (WS_BASE_URL) {
+        const wsUrl = new URL(WS_BASE_URL, window.location.origin);
+        wsUrl.protocol = wsUrl.protocol === 'https:' || wsUrl.protocol === 'wss:' ? 'wss:' : 'ws:';
+        wsUrl.pathname = `${wsUrl.pathname.replace(/\/$/, '')}/ws/conversion-status`;
+        wsUrl.search = '';
+        return wsUrl.toString();
+    }
+
     const isRelativePyApiBase = typeof PY_API_BASE === 'string' && PY_API_BASE.startsWith('/');
     const socketBase = import.meta.env.DEV && isRelativePyApiBase
-        ? `${window.location.protocol === 'https:' ? 'https:' : 'http:'}//${window.location.hostname}:8000`
+        ? `${window.location.protocol === 'https:' ? 'https:' : 'http:'}//${window.location.hostname}:8080`
         : PY_API_BASE;
 
     const apiUrl = new URL(socketBase, window.location.origin);

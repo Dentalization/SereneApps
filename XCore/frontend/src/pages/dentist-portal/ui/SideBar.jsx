@@ -4,13 +4,15 @@ import AppIcon from '../../../components/AppIcon';
 import { useAuth } from '../../../contexts/AuthContext';
 
 const SideBar = () => {
-  const { user, memberships, logout } = useAuth();
+  const { user, memberships, activeClinic, storageQuota, logout } = useAuth();
   const location = useLocation();
   const hasClinicReadOnly = memberships.some((m) =>
     ['clinic_owner', 'clinical_director', 'authorized_clinic_doctor', 'clinic_admin_xcore'].includes(
       m.role,
     ),
   );
+
+  const formatGb = (bytes) => `${((Number(bytes) || 0) / (1024 ** 3)).toFixed(2)} GB`;
 
   const navItems = [
     { to: '/', label: 'X-Core Workspace', icon: 'Cpu' },
@@ -50,11 +52,27 @@ const SideBar = () => {
         })}
       </nav>
 
-      <div className="border-t border-slate-800 p-4">
+      <div className="border-t border-slate-800 p-4 space-y-3">
+        {storageQuota && (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
+            <div className="flex items-center justify-between">
+              <span className="font-medium text-slate-400">Storage Quota</span>
+              <span className="font-mono text-cyan-300">{storageQuota.percent}%</span>
+            </div>
+            <p className="mt-1 font-mono text-[11px] text-slate-400">
+              {formatGb(storageQuota.usage)} / {formatGb(storageQuota.limit)}
+            </p>
+          </div>
+        )}
         {user && (
-          <div className="mb-3 rounded-xl bg-slate-900/80 px-3 py-2.5 border border-slate-800">
+          <div className="rounded-xl bg-slate-900/80 px-3 py-2.5 border border-slate-800">
             <p className="truncate text-sm font-semibold text-white">{user.name || user.email}</p>
             <p className="truncate text-xs text-slate-400">{user.email}</p>
+            {activeClinic && (
+              <p className="mt-1 truncate text-[11px] font-medium text-cyan-300">
+                {activeClinic.clinic_name} ({activeClinic.role})
+              </p>
+            )}
           </div>
         )}
         <button

@@ -155,7 +155,7 @@ async function fetchStudySeries(study) {
     });
 
     try {
-        const response = await fetch(`${PY_API_BASE}/gallery/${studyKey}`);
+        const response = await fetch(buildImagingUrl(`/gallery/${studyKey}`, buildStudyAssetParams(study)));
 
         if (response.ok) {
             const data = await response.json();

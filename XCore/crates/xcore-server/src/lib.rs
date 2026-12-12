@@ -211,6 +211,29 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/x-core/sr/{study_id}",
             get(imaging::get_structured_report),
         )
+        .route("/gallery/{study_id}", get(imaging::get_study_gallery))
+        .route(
+            "/api/v1/x-core/gallery/{study_id}",
+            get(imaging::get_study_gallery),
+        )
+        .route("/metadata/{study_id}", get(imaging::get_study_metadata))
+        .route(
+            "/api/v1/x-core/metadata/{study_id}",
+            get(imaging::get_study_metadata),
+        )
+        .route("/volume/{study_id}", get(imaging::get_volume_vti))
+        .route(
+            "/api/v1/x-core/volume/{study_id}",
+            get(imaging::get_volume_vti),
+        )
+        .route(
+            "/image/{study_id}/{series_uid}",
+            get(imaging::get_2d_image),
+        )
+        .route(
+            "/api/v1/x-core/image/{study_id}/{series_uid}",
+            get(imaging::get_2d_image),
+        )
         .route("/ws/conversion-status", get(conversion::ws_conversion_status))
         .layer(cors)
         .layer(TraceLayer::new_for_http())

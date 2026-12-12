@@ -61,6 +61,26 @@ export default defineConfig({
         changeOrigin: true,
         secure: false,
       },
+      '/gallery': {
+        target: backendTarget,
+        changeOrigin: true,
+        secure: false,
+      },
+      '/metadata': {
+        target: backendTarget,
+        changeOrigin: true,
+        secure: false,
+      },
+      '/volume': {
+        target: backendTarget,
+        changeOrigin: true,
+        secure: false,
+      },
+      '/image': {
+        target: backendTarget,
+        changeOrigin: true,
+        secure: false,
+      },
     },
   },
 });
