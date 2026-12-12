@@ -36,47 +36,47 @@ export default defineConfig({
         ws: true,
         rewrite: (path) => path.replace(/^\/py-api/, ''),
       },
-      '/stream': {
+      '/stream/': {
         target: backendTarget,
         changeOrigin: true,
         secure: false,
       },
-      '/preview': {
+      '/preview/': {
         target: backendTarget,
         changeOrigin: true,
         secure: false,
       },
-      '/density-histogram': {
+      '/density-histogram/': {
         target: backendTarget,
         changeOrigin: true,
         secure: false,
       },
-      '/instances': {
+      '/instances/': {
         target: backendTarget,
         changeOrigin: true,
         secure: false,
       },
-      '/sr': {
+      '/sr/': {
         target: backendTarget,
         changeOrigin: true,
         secure: false,
       },
-      '/gallery': {
+      '/gallery/': {
         target: backendTarget,
         changeOrigin: true,
         secure: false,
       },
-      '/metadata': {
+      '/metadata/': {
         target: backendTarget,
         changeOrigin: true,
         secure: false,
       },
-      '/volume': {
+      '/volume/': {
         target: backendTarget,
         changeOrigin: true,
         secure: false,
       },
-      '/image': {
+      '/image/': {
         target: backendTarget,
         changeOrigin: true,
         secure: false,
