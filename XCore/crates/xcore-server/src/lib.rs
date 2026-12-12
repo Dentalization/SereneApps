@@ -1,4 +1,5 @@
 pub mod access_policy;
+pub mod annotations;
 pub mod auth;
 pub mod config;
 pub mod conversion;
@@ -93,6 +94,23 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/x-core/studies/{id}/patient",
             axum::routing::patch(studies::assign_study_patient),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/annotations",
+            get(annotations::get_study_annotations).post(annotations::save_study_annotations),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/annotations/review",
+            post(annotations::review_study_annotations),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/annotation-snapshots",
+            get(annotations::get_annotation_snapshots)
+                .post(annotations::create_annotation_snapshot),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/annotation-snapshots/{snapshot_id}",
+            axum::routing::delete(annotations::delete_annotation_snapshot),
         )
         .route(
             "/stream/{study_id}/{view}/{index}",
