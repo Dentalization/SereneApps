@@ -6,11 +6,9 @@ import { useAuth } from '../../contexts/AuthContext';
 export default function RegisterPage() {
   const { register } = useAuth();
   const navigate = useNavigate();
-  const [accountMode, setAccountMode] = useState('solo');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [clinicName, setClinicName] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -23,9 +21,6 @@ export default function RegisterPage() {
         full_name: fullName.trim(),
         email: email.trim(),
         password,
-        ...(accountMode === 'clinic' && clinicName.trim()
-          ? { clinic_name: clinicName.trim() }
-          : {}),
       });
       navigate('/', { replace: true });
     } catch (err) {
@@ -43,34 +38,9 @@ export default function RegisterPage() {
             <AppIcon name="Cpu" size={22} />
           </div>
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-white">Daftar X-Core</h1>
-            <p className="text-xs text-slate-400">Buat workspace radiologi gigi mandiri</p>
+            <h1 className="text-xl font-bold tracking-tight text-white">Daftar Akun Dentist</h1>
+            <p className="text-xs text-slate-400">X-Core Clinical Imaging Workspace</p>
           </div>
-        </div>
-
-        <div className="mb-5 grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950 p-1">
-          <button
-            type="button"
-            onClick={() => setAccountMode('solo')}
-            className={`min-h-[44px] rounded-lg text-xs font-semibold transition ${
-              accountMode === 'solo'
-                ? 'bg-slate-800 text-cyan-300'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Solo Dentist
-          </button>
-          <button
-            type="button"
-            onClick={() => setAccountMode('clinic')}
-            className={`min-h-[44px] rounded-lg text-xs font-semibold transition ${
-              accountMode === 'clinic'
-                ? 'bg-slate-800 text-cyan-300'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Clinic Owner
-          </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -88,23 +58,6 @@ export default function RegisterPage() {
               className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 text-sm text-white placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/50"
             />
           </div>
-
-          {accountMode === 'clinic' && (
-            <div>
-              <label htmlFor="reg-clinic" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-300">
-                Nama Klinik
-              </label>
-              <input
-                id="reg-clinic"
-                type="text"
-                required
-                value={clinicName}
-                onChange={(e) => setClinicName(e.target.value)}
-                placeholder="Klinik Gigi Nusantara"
-                className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 text-sm text-white placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/50"
-              />
-            </div>
-          )}
 
           <div>
             <label htmlFor="reg-email" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-300">
@@ -151,7 +104,7 @@ export default function RegisterPage() {
             className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 text-sm font-semibold text-white transition hover:bg-cyan-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 disabled:opacity-50"
           >
             {submitting && <AppIcon name="Loader2" size={16} className="animate-spin" />}
-            <span>{submitting ? 'Membuat akun...' : 'Buat Akun'}</span>
+            <span>{submitting ? 'Membuat akun...' : 'Buat Akun Dentist'}</span>
           </button>
         </form>
 
