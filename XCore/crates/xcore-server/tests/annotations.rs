@@ -62,6 +62,7 @@ async fn annotations_instance_isolation_snapshots_review_and_readonly_enforcemen
         jwt_secret: "phase4-annotations-secret".to_string(),
         allowed_origins: vec!["http://localhost:5174".to_string()],
         embed_frame_ancestors: "'self'".to_string(),
+        frontend_dist_dir: None,
     };
     let app = build_router(AppState::new(cfg, Some(pool.clone())));
     let tag = Uuid::new_v4().to_string();

@@ -34,6 +34,12 @@ function GuestOnlyRoute({ children }) {
   return children;
 }
 
+function WorkspaceEntry() {
+  const { isEmbedMode, embedScope } = useAuth();
+  const embedReadOnly = Boolean(isEmbedMode && embedScope?.readonly);
+  return <XCore readOnly={embedReadOnly} allowUpload={!embedReadOnly} />;
+}
+
 export default function App() {
   return (
     <LanguageProvider>
@@ -62,7 +68,7 @@ export default function App() {
                 path="/"
                 element={
                   <ProtectedRoute>
-                    <XCore />
+                    <WorkspaceEntry />
                   </ProtectedRoute>
                 }
               />

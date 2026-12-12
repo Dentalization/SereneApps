@@ -293,6 +293,7 @@ pub async fn upload_study(
     user: AuthenticatedUser,
     mut multipart: Multipart,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    user.enforce_embed_write()?;
     let pool = state.require_db()?;
 
     let folder_name = format!("study_{}_{}", user.id, Uuid::new_v4().simple());
@@ -544,18 +545,25 @@ pub async fn upload_study(
     };
 
     // Trigger background VTI conversion for 3D series (progress streams over /ws/conversion-status)
-    for series in scanned
+    let three_d_series: Vec<_> = scanned
         .series
         .into_iter()
         .filter(|s| s.classification == SeriesClassification::ThreeD)
-    {
+        .collect();
+    let has_three_d = !three_d_series.is_empty();
+
+    for series in three_d_series {
         let conversions = state.conversions.clone();
         let bg_dir = study_dir.clone();
         let bg_pool = pool.clone();
         let folder_key = folder_name.clone();
+        let owner_id = user.id;
+        let bg_clinic_id = clinic_id;
+        let bg_patient_id = resolved_patient_id;
+        let bg_modality = primary_modality.clone();
         tokio::spawn(async move {
             let outcome = conversions
-                .convert_study_series(folder_key, bg_dir, series, QualityPreset::Standard)
+                .convert_study_series(folder_key.clone(), bg_dir, series, QualityPreset::Standard)
                 .await;
             let next_status = if outcome.is_ok() { "ready" } else { "error" };
             let _ = sqlx::query("UPDATE imaging_studies SET status = $2 WHERE id = $1")
@@ -563,7 +571,42 @@ pub async fn upload_study(
                 .bind(next_status)
                 .execute(&bg_pool)
                 .await;
+            if outcome.is_ok() {
+                crate::webhooks::enqueue_webhook_event(
+                    &bg_pool,
+                    owner_id,
+                    bg_clinic_id,
+                    "study.ready",
+                    json!({
+                        "event": "study.ready",
+                        "study_id": study_id,
+                        "folder_name": folder_key,
+                        "patient_id": bg_patient_id,
+                        "modality": bg_modality,
+                        "status": "ready",
+                    }),
+                )
+                .await;
+            }
         });
+    }
+
+    if !has_three_d {
+        crate::webhooks::enqueue_webhook_event(
+            pool,
+            user.id,
+            clinic_id,
+            "study.ready",
+            json!({
+                "event": "study.ready",
+                "study_id": study_id,
+                "folder_name": folder_name,
+                "patient_id": resolved_patient_id,
+                "modality": primary_modality,
+                "status": initial_status,
+            }),
+        )
+        .await;
     }
 
     let study = fetch_single_study(pool, study_id, user.id, Some("owner")).await?;

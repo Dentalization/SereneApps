@@ -129,6 +129,7 @@ async fn db_policy_resolver_enforces_owner_share_clinic_and_public_tokens() {
             role,
             is_active: true,
         }),
+        embed_scope: None,
     };
 
     let owner_user = make_user(owner_id, Some(clinic_id), Some(ClinicRole::Dentist));

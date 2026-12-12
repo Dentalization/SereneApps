@@ -62,6 +62,7 @@ async fn dentist_shares_public_token_lifecycle_and_clinic_readonly_gallery() {
         jwt_secret: "phase4-shares-secret".to_string(),
         allowed_origins: vec!["http://localhost:5174".to_string()],
         embed_frame_ancestors: "'self'".to_string(),
+        frontend_dist_dir: None,
     };
     let app = build_router(AppState::new(cfg, Some(pool.clone())));
     let tag = Uuid::new_v4().to_string();

@@ -1,11 +1,28 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import AppIcon from '../../../components/AppIcon';
 import { useAuth } from '../../../contexts/AuthContext';
 
 const ClinicSideBar = () => {
-  const { user, logout } = useAuth();
+  const { user, isEmbedMode, logout } = useAuth();
   const location = useLocation();
+
+  useEffect(() => {
+    if (!isEmbedMode) return undefined;
+    const prev = document.documentElement.style.getPropertyValue('--sidebar-width');
+    document.documentElement.style.setProperty('--sidebar-width', '0px');
+    return () => {
+      if (prev) {
+        document.documentElement.style.setProperty('--sidebar-width', prev);
+      } else {
+        document.documentElement.style.removeProperty('--sidebar-width');
+      }
+    };
+  }, [isEmbedMode]);
+
+  if (isEmbedMode) {
+    return null;
+  }
 
   return (
     <aside className="flex h-screen w-full flex-col border-r border-slate-800 bg-slate-950 text-slate-100">

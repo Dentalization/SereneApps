@@ -12,16 +12,20 @@ pub mod patients;
 pub mod shares;
 pub mod storage_quota;
 pub mod studies;
+pub mod webhooks;
 
 use std::sync::Arc;
 
-use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{header, HeaderValue, Method};
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::{header, HeaderName, HeaderValue, Method};
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
 use sqlx::PgPool;
 use tower_http::cors::CorsLayer;
+use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
 use crate::config::ServerConfig;
@@ -68,12 +72,14 @@ pub struct HealthResponse {
 
 pub fn build_router(state: AppState) -> Router {
     let cors = build_cors_layer(&state.config.allowed_origins);
+    let frontend_dist_dir = state.config.frontend_dist_dir.clone();
 
-    Router::new()
+    let mut router = Router::new()
         .route("/api/v1/health", get(health_check))
         .route("/api/v1/auth/register", post(auth::register))
         .route("/api/v1/auth/login", post(auth::login))
         .route("/api/v1/auth/me", get(auth::me))
+        .route("/api/v1/auth/embed-token", post(auth::create_embed_token))
         .route(
             "/api/v1/patients",
             get(patients::list_patients).post(patients::create_patient),
@@ -234,10 +240,63 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/x-core/image/{study_id}/{series_uid}",
             get(imaging::get_2d_image),
         )
+        .route(
+            "/api/v1/webhooks",
+            get(webhooks::list_webhooks).post(webhooks::create_webhook),
+        )
+        .route(
+            "/api/v1/webhooks/{id}",
+            axum::routing::patch(webhooks::update_webhook).delete(webhooks::delete_webhook),
+        )
+        .route(
+            "/api/v1/webhooks/{id}/deliveries",
+            get(webhooks::list_webhook_deliveries),
+        )
         .route("/ws/conversion-status", get(conversion::ws_conversion_status))
+        .route("/api/{*rest}", axum::routing::any(api_not_found));
+
+    if let Some(dist_dir) = frontend_dist_dir {
+        if dist_dir.is_dir() {
+            let index_file = dist_dir.join("index.html");
+            let spa_service = ServeDir::new(&dist_dir).fallback(ServeFile::new(index_file));
+            router = router.fallback_service(spa_service);
+        }
+    }
+
+    router
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            apply_security_headers,
+        ))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+async fn api_not_found() -> ApiError {
+    ApiError::not_found("route_not_found", "API endpoint not found")
+}
+
+async fn apply_security_headers(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let mut response = next.run(req).await;
+    let headers = response.headers_mut();
+    let csp = format!("frame-ancestors {}", state.config.embed_frame_ancestors);
+    if let Ok(val) = HeaderValue::from_str(&csp) {
+        headers.insert(HeaderName::from_static("content-security-policy"), val);
+    }
+    headers.insert(
+        HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        HeaderName::from_static("referrer-policy"),
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
+    response
 }
 
 fn build_cors_layer(allowed_origins: &[String]) -> CorsLayer {

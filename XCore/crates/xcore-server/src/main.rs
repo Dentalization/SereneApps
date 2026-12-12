@@ -46,6 +46,11 @@ async fn main() {
         }
     };
 
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let webhook_worker = db
+        .as_ref()
+        .map(|pool| xcore_server::webhooks::spawn_webhook_dispatcher(pool.clone(), shutdown_rx));
+
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
     let app = build_router(AppState::new(config, db));
 
@@ -56,9 +61,16 @@ async fn main() {
     tracing::info!(%addr, "xcore-server listening");
 
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            let _ = shutdown_tx.send(true);
+        })
         .await
         .expect("axum server terminated unexpectedly");
+
+    if let Some(handle) = webhook_worker {
+        let _ = handle.await;
+    }
 }
 
 async fn shutdown_signal() {

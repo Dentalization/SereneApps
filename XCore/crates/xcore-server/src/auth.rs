@@ -10,13 +10,35 @@ use chrono::{Duration, Utc};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
+use uuid::Uuid;
+use xcore_domain::access_policy::StudyAction;
 use xcore_domain::models::ClinicRole;
 
+use crate::access_policy::{require_patient_access, require_study_access};
 use crate::error::ApiError;
 use crate::AppState;
 
 const ACCESS_TOKEN_TTL_HOURS: i64 = 24;
+const DEFAULT_EMBED_TOKEN_TTL_SECONDS: i64 = 900;
+const MIN_EMBED_TOKEN_TTL_SECONDS: i64 = 60;
+const MAX_EMBED_TOKEN_TTL_SECONDS: i64 = 900;
 const DEFAULT_FREE_LIMIT_BYTES: i64 = 10_737_418_240;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EmbedScope {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clinic_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patient_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_patient_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub study_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub case_id: Option<Uuid>,
+    #[serde(default)]
+    pub readonly: bool,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JwtClaims {
@@ -24,6 +46,10 @@ pub struct JwtClaims {
     pub roles: Vec<String>,
     #[serde(rename = "clinicId")]
     pub clinic_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embed_scope: Option<EmbedScope>,
     pub iat: usize,
     pub exp: usize,
 }
@@ -75,6 +101,35 @@ pub struct MeResponse {
     pub memberships: Vec<ClinicMembershipView>,
     #[serde(rename = "storageQuota")]
     pub storage_quota: StorageQuotaSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embed_scope: Option<EmbedScope>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EmbedTokenRequest {
+    #[serde(default)]
+    pub ttl_seconds: Option<i64>,
+    #[serde(default)]
+    pub clinic_id: Option<i64>,
+    #[serde(default)]
+    pub patient_id: Option<i64>,
+    #[serde(default)]
+    pub external_patient_ref: Option<String>,
+    #[serde(default)]
+    pub study_id: Option<i64>,
+    #[serde(default)]
+    pub case_id: Option<Uuid>,
+    #[serde(default)]
+    pub readonly: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EmbedTokenResponse {
+    pub embed_token: String,
+    pub token_type: &'static str,
+    pub expires_in: i64,
+    pub expires_at: String,
+    pub scope: EmbedScope,
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,11 +163,15 @@ pub struct AuthenticatedUser {
     pub full_name: String,
     pub roles: Vec<String>,
     pub active_membership: Option<ClinicMembershipView>,
+    pub embed_scope: Option<EmbedScope>,
 }
 
 impl AuthenticatedUser {
     pub fn active_clinic_id(&self) -> Option<i64> {
-        self.active_membership.as_ref().map(|m| m.clinic_id)
+        self.embed_scope
+            .as_ref()
+            .and_then(|s| s.clinic_id)
+            .or_else(|| self.active_membership.as_ref().map(|m| m.clinic_id))
     }
 
     pub fn active_clinic_role(&self) -> Option<ClinicRole> {
@@ -121,6 +180,83 @@ impl AuthenticatedUser {
 
     pub fn has_role(&self, role: &str) -> bool {
         self.roles.iter().any(|r| r == role)
+    }
+
+    pub fn is_embed_readonly(&self) -> bool {
+        self.embed_scope.as_ref().map(|s| s.readonly).unwrap_or(false)
+    }
+
+    pub fn enforce_embed_write(&self) -> Result<(), ApiError> {
+        if self.is_embed_readonly() {
+            return Err(ApiError::forbidden(
+                "embed_readonly",
+                "Write operations are not permitted with a read-only embed token",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn enforce_embed_study(&self, study_id: i64, action: StudyAction) -> Result<(), ApiError> {
+        let Some(scope) = &self.embed_scope else {
+            return Ok(());
+        };
+        if scope.readonly && action != StudyAction::Read {
+            return Err(ApiError::forbidden(
+                "embed_readonly",
+                "Read-only embed token cannot modify this study",
+            ));
+        }
+        if let Some(scoped_study_id) = scope.study_id {
+            if scoped_study_id != study_id {
+                return Err(ApiError::forbidden(
+                    "embed_scope_mismatch",
+                    "Embed token is not authorized for this study",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn enforce_embed_patient(&self, patient_id: i64, write: bool) -> Result<(), ApiError> {
+        let Some(scope) = &self.embed_scope else {
+            return Ok(());
+        };
+        if scope.readonly && write {
+            return Err(ApiError::forbidden(
+                "embed_readonly",
+                "Read-only embed token cannot modify patient records",
+            ));
+        }
+        if let Some(scoped_patient_id) = scope.patient_id {
+            if scoped_patient_id != patient_id {
+                return Err(ApiError::forbidden(
+                    "embed_scope_mismatch",
+                    "Embed token is not authorized for this patient",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn enforce_embed_case(&self, case_id: Uuid, write: bool) -> Result<(), ApiError> {
+        let Some(scope) = &self.embed_scope else {
+            return Ok(());
+        };
+        if scope.readonly && write {
+            return Err(ApiError::forbidden(
+                "embed_readonly",
+                "Read-only embed token cannot modify analysis cases",
+            ));
+        }
+        if let Some(scoped_case_id) = scope.case_id {
+            if scoped_case_id != case_id {
+                return Err(ApiError::forbidden(
+                    "embed_scope_mismatch",
+                    "Embed token is not authorized for this analysis case",
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -202,6 +338,8 @@ pub fn sign_access_token(
         sub: user_id.to_string(),
         roles: roles.to_vec(),
         clinic_id,
+        token_type: Some("access".to_string()),
+        embed_scope: None,
         iat: now.timestamp() as usize,
         exp,
     };
@@ -320,7 +458,20 @@ pub async fn authenticate_token_str(
     }
 
     let memberships = load_memberships(pool, user.id).await?;
-    let active_membership = memberships.into_iter().find(|m| m.is_active);
+    let scoped_clinic = claims
+        .embed_scope
+        .as_ref()
+        .and_then(|s| s.clinic_id)
+        .or(claims.clinic_id);
+    let active_membership = scoped_clinic
+        .and_then(|cid| memberships.iter().find(|m| m.clinic_id == cid && m.is_active).cloned())
+        .or_else(|| memberships.into_iter().find(|m| m.is_active));
+
+    let embed_scope = if claims.token_type.as_deref() == Some("embed") {
+        Some(claims.embed_scope.unwrap_or_default())
+    } else {
+        None
+    };
 
     Ok(AuthenticatedUser {
         id: user.id,
@@ -328,6 +479,7 @@ pub async fn authenticate_token_str(
         full_name: user.full_name,
         roles: user.roles,
         active_membership,
+        embed_scope,
     })
 }
 
@@ -593,5 +745,133 @@ pub async fn me(
         user: UserProfileView::from(&user),
         memberships,
         storage_quota,
+        embed_scope: auth_user.embed_scope,
     }))
+}
+
+pub fn sign_embed_token(
+    secret: &str,
+    user_id: i64,
+    roles: &[String],
+    scope: EmbedScope,
+    ttl_seconds: i64,
+) -> Result<(String, chrono::DateTime<Utc>), ApiError> {
+    let now = Utc::now();
+    let expires_at = now + Duration::seconds(ttl_seconds);
+    let claims = JwtClaims {
+        sub: user_id.to_string(),
+        roles: roles.to_vec(),
+        clinic_id: scope.clinic_id,
+        token_type: Some("embed".to_string()),
+        embed_scope: Some(scope),
+        iat: now.timestamp() as usize,
+        exp: expires_at.timestamp() as usize,
+    };
+
+    let token = encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(secret.as_bytes()),
+    )
+    .map_err(|_| ApiError::internal("Failed to sign embed token"))?;
+
+    Ok((token, expires_at))
+}
+
+pub async fn create_embed_token(
+    State(state): State<AppState>,
+    auth_user: AuthenticatedUser,
+    Json(payload): Json<EmbedTokenRequest>,
+) -> Result<(StatusCode, Json<EmbedTokenResponse>), ApiError> {
+    if auth_user.embed_scope.is_some() {
+        return Err(ApiError::forbidden(
+            "embed_cannot_mint_embed",
+            "An embed token cannot be used to mint another embed token",
+        ));
+    }
+
+    let pool = state.require_db()?;
+    let ttl_seconds = payload
+        .ttl_seconds
+        .unwrap_or(DEFAULT_EMBED_TOKEN_TTL_SECONDS)
+        .clamp(MIN_EMBED_TOKEN_TTL_SECONDS, MAX_EMBED_TOKEN_TTL_SECONDS);
+
+    let memberships = load_memberships(pool, auth_user.id).await?;
+    let clinic_id = match payload.clinic_id {
+        Some(cid) => {
+            if !memberships.iter().any(|m| m.clinic_id == cid && m.is_active) {
+                return Err(ApiError::forbidden(
+                    "clinic_membership_required",
+                    "User does not belong to the requested clinic",
+                ));
+            }
+            Some(cid)
+        }
+        None => auth_user.active_clinic_id(),
+    };
+
+    let external_ref = payload
+        .external_patient_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+
+    let patient_id = match payload.patient_id {
+        Some(pid) => {
+            require_patient_access(pool, &auth_user, pid, false).await?;
+            Some(pid)
+        }
+        None => match external_ref.as_deref() {
+            Some(ext) => {
+                sqlx::query_scalar::<_, i64>(
+                    r#"
+                    SELECT id
+                    FROM xcore_patients
+                    WHERE external_patient_ref = $1
+                      AND (owner_user_id = $2 OR ($3::bigint IS NOT NULL AND clinic_id = $3))
+                    LIMIT 1
+                    "#,
+                )
+                .bind(ext)
+                .bind(auth_user.id)
+                .bind(clinic_id)
+                .fetch_optional(pool)
+                .await?
+            }
+            None => None,
+        },
+    };
+
+    if let Some(study_id) = payload.study_id {
+        require_study_access(pool, &auth_user, study_id, StudyAction::Read).await?;
+    }
+
+    let scope = EmbedScope {
+        clinic_id,
+        patient_id,
+        external_patient_ref: external_ref,
+        study_id: payload.study_id,
+        case_id: payload.case_id,
+        readonly: payload.readonly.unwrap_or(false),
+    };
+
+    let (embed_token, expires_at) = sign_embed_token(
+        &state.config.jwt_secret,
+        auth_user.id,
+        &auth_user.roles,
+        scope.clone(),
+        ttl_seconds,
+    )?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(EmbedTokenResponse {
+            embed_token,
+            token_type: "embed",
+            expires_in: ttl_seconds,
+            expires_at: expires_at.to_rfc3339(),
+            scope,
+        }),
+    ))
 }

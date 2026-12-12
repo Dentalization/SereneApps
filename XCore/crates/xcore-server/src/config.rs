@@ -9,6 +9,7 @@ pub struct ServerConfig {
     pub jwt_secret: String,
     pub allowed_origins: Vec<String>,
     pub embed_frame_ancestors: String,
+    pub frontend_dist_dir: Option<PathBuf>,
 }
 
 impl ServerConfig {
@@ -58,6 +59,12 @@ impl ServerConfig {
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "'self'".to_string());
 
+        let frontend_dist_dir = env::var("FRONTEND_DIST_DIR")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+
         Self {
             port,
             database_url,
@@ -65,6 +72,7 @@ impl ServerConfig {
             jwt_secret,
             allowed_origins,
             embed_frame_ancestors,
+            frontend_dist_dir,
         }
     }
 }

@@ -86,6 +86,7 @@ async fn streaming_preview_histogram_sr_and_share_token_work_end_to_end() {
         jwt_secret: "phase3-imaging-endpoints-secret".to_string(),
         allowed_origins: vec!["http://localhost:5174".to_string()],
         embed_frame_ancestors: "'self'".to_string(),
+        frontend_dist_dir: None,
     };
     let app = build_router(AppState::new(cfg, Some(pool.clone())));
 
