@@ -6,6 +6,7 @@ pub mod conversion;
 pub mod error;
 pub mod imaging;
 pub mod patients;
+pub mod shares;
 pub mod storage_quota;
 pub mod studies;
 
@@ -87,9 +88,39 @@ pub fn build_router(state: AppState) -> Router {
             post(studies::upload_study).layer(DefaultBodyLimit::max(512 * 1024 * 1024)),
         )
         .route("/api/v1/x-core/studies", get(studies::list_studies))
+        .route("/api/v1/x-core/clinic/studies", get(shares::get_clinic_studies))
         .route(
             "/api/v1/x-core/studies/{id}",
             get(studies::get_study_detail).delete(studies::delete_study),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/share/eligible-dentists",
+            get(shares::get_eligible_dentists),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/share",
+            post(shares::create_dentist_share),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/shares/dentists",
+            get(shares::list_dentist_shares),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/shares/dentists/{recipient_id}",
+            axum::routing::delete(shares::revoke_dentist_share),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/shares/public",
+            get(shares::list_public_shares).post(shares::create_public_share),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/shares/public/{share_id}",
+            axum::routing::delete(shares::revoke_public_share),
+        )
+        .route("/api/v1/x-core/share/{token}", get(shares::get_public_shared_study))
+        .route(
+            "/api/v1/x-core/share/{token}/validate",
+            get(shares::validate_public_share),
         )
         .route(
             "/api/v1/x-core/studies/{id}/patient",
