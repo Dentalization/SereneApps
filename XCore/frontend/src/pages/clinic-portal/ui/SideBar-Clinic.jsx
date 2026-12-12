@@ -1,79 +1,161 @@
-import React, { useEffect } from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import AppIcon from '../../../components/AppIcon';
+import React, { useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import Icon from '../../../components/AppIcon';
 import { useAuth } from '../../../contexts/AuthContext';
 
+const SIDEBAR_WIDTH_TRANSITION = 'width 620ms cubic-bezier(0.16, 1, 0.3, 1)';
+
 const ClinicSideBar = () => {
-  const { user, isEmbedMode, logout } = useAuth();
+  const navigate = useNavigate();
   const location = useLocation();
+  const { user, activeClinic, isEmbedMode, logout } = useAuth();
+  const [isCollapsed, setIsCollapsed] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches,
+  );
 
   useEffect(() => {
-    if (!isEmbedMode) return undefined;
-    const prev = document.documentElement.style.getPropertyValue('--sidebar-width');
-    document.documentElement.style.setProperty('--sidebar-width', '0px');
-    return () => {
-      if (prev) {
-        document.documentElement.style.setProperty('--sidebar-width', prev);
-      } else {
-        document.documentElement.style.removeProperty('--sidebar-width');
-      }
-    };
-  }, [isEmbedMode]);
+    if (isEmbedMode) {
+      document.documentElement.style.setProperty('--sidebar-width', '0px');
+      return undefined;
+    }
+    const frame = requestAnimationFrame(() => {
+      document.documentElement.style.setProperty('--sidebar-width', isCollapsed ? '7rem' : '20rem');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isCollapsed, isEmbedMode]);
 
   if (isEmbedMode) {
     return null;
   }
 
+  const menuItems = [
+    {
+      path: '/clinic',
+      label: 'Clinic X-Core',
+      icon: 'Building2',
+      description: 'Read-only Clinic Studies',
+    },
+    {
+      path: '/',
+      label: 'Dentist Workspace',
+      icon: 'Cpu',
+      description: 'Switch to Full Workspace',
+    },
+  ];
+
+  const handleLogout = () => {
+    logout();
+    navigate('/login');
+  };
+
   return (
-    <aside className="flex h-screen w-full flex-col border-r border-slate-800 bg-slate-950 text-slate-100">
-      <div className="flex items-center gap-3 border-b border-slate-800 px-6 py-5">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30">
-          <AppIcon name="Building2" size={20} />
-        </div>
-        <div className="min-w-0">
-          <p className="text-sm font-bold tracking-tight text-white">X-Core Clinic</p>
-          <p className="truncate text-xs text-amber-300/80">Read-Only Portal</p>
-        </div>
-      </div>
+    <div className="sticky top-0 h-screen p-4">
+      <div
+        className={`h-full flex flex-col ${isCollapsed ? 'overflow-visible' : 'overflow-hidden'} rounded-3xl bg-surface-elevated border border-primary shadow-theme-lg theme-transition ${isCollapsed ? 'w-20' : 'w-72'}`}
+        style={{
+          transition: SIDEBAR_WIDTH_TRANSITION,
+          willChange: 'width',
+        }}
+      >
+        <div className={`border-b border-primary theme-transition ${isCollapsed ? 'px-2 py-3' : 'px-6 py-4'}`}>
+          <div className={`flex items-center ${isCollapsed ? 'justify-center' : 'justify-between'}`}>
+            <div className="flex items-center space-x-3">
+              <div className="flex flex-col items-center">
+                <div
+                  className={`flex items-center justify-center rounded-2xl bg-amber-500/15 text-amber-500 border border-amber-500/30 ${
+                    isCollapsed ? 'w-11 h-11' : 'w-12 h-12'
+                  }`}
+                >
+                  <Icon name="Building2" size={isCollapsed ? 22 : 24} />
+                </div>
+                {isCollapsed && (
+                  <button
+                    type="button"
+                    onClick={() => setIsCollapsed(false)}
+                    className="mt-2 p-1 rounded text-muted hover:bg-accent hover:bg-opacity-15"
+                    title="Expand sidebar"
+                  >
+                    <Icon name="ChevronRight" size={16} />
+                  </button>
+                )}
+              </div>
+              {!isCollapsed && (
+                <div>
+                  <h1 className="text-lg font-semibold text-primary">X-Core Clinic</h1>
+                  <p className="text-xs text-secondary">Read-Only Portal</p>
+                </div>
+              )}
+            </div>
 
-      <nav className="flex-1 space-y-1 p-4">
-        <Link
-          to="/clinic"
-          className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${
-            location.pathname === '/clinic'
-              ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-              : 'text-slate-300 hover:bg-slate-900 hover:text-white'
-          }`}
-        >
-          <AppIcon name="Cpu" size={18} />
-          <span>Clinic Studies</span>
-        </Link>
-        <Link
-          to="/"
-          className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium text-slate-300 transition hover:bg-slate-900 hover:text-white"
-        >
-          <AppIcon name="ArrowLeft" size={18} />
-          <span>Dentist Workspace</span>
-        </Link>
-      </nav>
-
-      <div className="border-t border-slate-800 p-4">
-        {user && (
-          <div className="mb-3 rounded-xl bg-slate-900/80 px-3 py-2.5 border border-slate-800">
-            <p className="truncate text-sm font-semibold text-white">{user.name || user.email}</p>
-            <p className="truncate text-xs text-slate-400">{user.email}</p>
+            {!isCollapsed && (
+              <button
+                type="button"
+                onClick={() => setIsCollapsed(true)}
+                className="p-2 rounded-lg text-muted hover:bg-accent hover:bg-opacity-15 ml-1"
+                title="Collapse sidebar"
+              >
+                <Icon name="ChevronLeft" size={18} />
+              </button>
+            )}
           </div>
-        )}
-        <button
-          type="button"
-          onClick={logout}
-          className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-4 py-2.5 text-sm font-medium text-slate-300 transition hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300"
-        >
-          <AppIcon name="LogOut" size={16} />
-          <span>Sign Out</span>
-        </button>
+        </div>
+
+        <nav className="flex-1 px-3 py-4 overflow-y-auto bg-surface-elevated">
+          <div className={isCollapsed ? 'space-y-2' : 'space-y-1'}>
+            {menuItems.map((item) => {
+              const active = location.pathname === item.path;
+              return (
+                <button
+                  key={item.path}
+                  type="button"
+                  onClick={() => navigate(item.path)}
+                  className={`w-full flex items-center rounded-lg transition-colors ${
+                    isCollapsed ? 'justify-center p-3' : 'px-3 py-2.5 space-x-3'
+                  } ${
+                    active
+                      ? 'bg-accent text-white'
+                      : 'text-muted hover:bg-accent hover:bg-opacity-15 hover:text-primary'
+                  }`}
+                  title={isCollapsed ? item.label : undefined}
+                >
+                  <div className="w-5 h-5 flex items-center justify-center">
+                    <Icon name={item.icon} size={20} />
+                  </div>
+                  {!isCollapsed && (
+                    <div className="flex-1 text-left">
+                      <div className="font-medium text-sm">{item.label}</div>
+                      <div className="text-xs opacity-70">{item.description}</div>
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+
+        <div className="border-t border-primary p-4 space-y-3 bg-surface-elevated">
+          {!isCollapsed && user && (
+            <div className="rounded-lg border border-primary bg-surface px-3 py-2">
+              <p className="truncate text-sm font-medium text-primary">{user.name || user.email}</p>
+              <p className="truncate text-xs text-secondary">
+                {activeClinic?.clinic_name || 'Clinic Scope'}
+              </p>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={handleLogout}
+            className={`w-full flex items-center rounded-lg text-red-500 hover:bg-red-500 hover:bg-opacity-15 ${
+              isCollapsed ? 'justify-center p-2.5' : 'px-3 py-2.5 space-x-3'
+            }`}
+            title={isCollapsed ? 'Sign Out' : undefined}
+          >
+            <Icon name="LogOut" size={18} />
+            {!isCollapsed && <span className="text-sm font-medium">Sign Out</span>}
+          </button>
+        </div>
       </div>
-    </aside>
+    </div>
   );
 };
 
