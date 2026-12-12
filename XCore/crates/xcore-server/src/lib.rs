@@ -6,10 +6,11 @@ pub mod error;
 pub mod imaging;
 pub mod patients;
 pub mod storage_quota;
+pub mod studies;
 
 use std::sync::Arc;
 
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, HeaderValue, Method};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -80,6 +81,19 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/storage/quota", get(storage_quota::get_storage_quota))
         .route("/api/v1/x-core/storage", get(storage_quota::get_storage_quota))
+        .route(
+            "/api/v1/x-core/upload",
+            post(studies::upload_study).layer(DefaultBodyLimit::max(512 * 1024 * 1024)),
+        )
+        .route("/api/v1/x-core/studies", get(studies::list_studies))
+        .route(
+            "/api/v1/x-core/studies/{id}",
+            get(studies::get_study_detail).delete(studies::delete_study),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/patient",
+            axum::routing::patch(studies::assign_study_patient),
+        )
         .route(
             "/stream/{study_id}/{view}/{index}",
             get(imaging::stream_slice),
