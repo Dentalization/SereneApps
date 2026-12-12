@@ -15,8 +15,10 @@ pub mod studies;
 
 use std::sync::Arc;
 
-use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{header, HeaderValue, Method};
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::{header, HeaderName, HeaderValue, Method};
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
@@ -74,6 +76,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/auth/register", post(auth::register))
         .route("/api/v1/auth/login", post(auth::login))
         .route("/api/v1/auth/me", get(auth::me))
+        .route("/api/v1/auth/embed-token", post(auth::create_embed_token))
         .route(
             "/api/v1/patients",
             get(patients::list_patients).post(patients::create_patient),
@@ -235,9 +238,35 @@ pub fn build_router(state: AppState) -> Router {
             get(imaging::get_2d_image),
         )
         .route("/ws/conversion-status", get(conversion::ws_conversion_status))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            apply_security_headers,
+        ))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+async fn apply_security_headers(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let mut response = next.run(req).await;
+    let headers = response.headers_mut();
+    let csp = format!("frame-ancestors {}", state.config.embed_frame_ancestors);
+    if let Ok(val) = HeaderValue::from_str(&csp) {
+        headers.insert(HeaderName::from_static("content-security-policy"), val);
+    }
+    headers.insert(
+        HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        HeaderName::from_static("referrer-policy"),
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
+    response
 }
 
 fn build_cors_layer(allowed_origins: &[String]) -> CorsLayer {

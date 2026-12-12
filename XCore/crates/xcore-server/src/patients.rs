@@ -195,6 +195,7 @@ pub async fn create_patient(
     user: AuthenticatedUser,
     Json(payload): Json<CreatePatientRequest>,
 ) -> Result<(StatusCode, Json<PatientView>), ApiError> {
+    user.enforce_embed_write()?;
     let full_name = payload.full_name.trim().to_string();
     if full_name.is_empty() {
         return Err(ApiError::bad_request(

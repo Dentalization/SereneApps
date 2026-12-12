@@ -1,8 +1,48 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { clearTokens, getAccessToken, setTokens } from '../utils/auth/tokenStorage';
+import {
+  clearTokens,
+  enableEmbedSession,
+  getAccessToken,
+  isEmbedSession,
+  setTokens,
+} from '../utils/auth/tokenStorage';
 import { API_BASE_URL } from '../config/api';
 
 const AuthContext = createContext(null);
+
+function bootstrapEmbedFromUrl() {
+  if (typeof window === 'undefined') {
+    return { embedMode: false, embedPatientRef: null };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const embedParam = params.get('embed');
+  const embedToken = params.get('embed_token');
+  const patientRef = params.get('patient_ref') || null;
+  const studyIdParam = params.get('study_id');
+
+  const isEmbed = embedParam === 'true' || embedParam === '1' || Boolean(embedToken) || isEmbedSession();
+  if (isEmbed) {
+    enableEmbedSession(embedToken || '');
+  }
+
+  let dirty = false;
+  if (embedToken) {
+    params.delete('embed_token');
+    dirty = true;
+  }
+  if (studyIdParam && !params.has('studyId')) {
+    params.set('studyId', studyIdParam);
+    params.delete('study_id');
+    dirty = true;
+  }
+  if (dirty) {
+    const nextSearch = params.toString();
+    const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, document.title, cleanUrl);
+  }
+
+  return { embedMode: isEmbed, embedPatientRef: patientRef };
+}
 
 function normalizeUserPayload(data) {
   if (!data?.user) return null;
@@ -16,10 +56,12 @@ function normalizeUserPayload(data) {
 }
 
 export const AuthProvider = ({ children }) => {
+  const [embedState] = useState(bootstrapEmbedFromUrl);
   const [user, setUser] = useState(null);
   const [memberships, setMemberships] = useState([]);
   const [activeClinicId, setActiveClinicId] = useState(null);
   const [storageQuota, setStorageQuota] = useState(null);
+  const [embedScope, setEmbedScope] = useState(null);
   const [loading, setLoading] = useState(true);
 
   const applySessionPayload = useCallback((data) => {
@@ -27,8 +69,9 @@ export const AuthProvider = ({ children }) => {
     const list = data?.memberships || [];
     setUser(normalized);
     setMemberships(list);
-    setActiveClinicId((prev) => prev || list[0]?.clinic_id || null);
+    setActiveClinicId((prev) => prev || data?.embed_scope?.clinic_id || list[0]?.clinic_id || null);
     setStorageQuota(data?.storageQuota || data?.storage_quota || null);
+    setEmbedScope(data?.embed_scope || null);
     return normalized;
   }, []);
 
@@ -39,6 +82,7 @@ export const AuthProvider = ({ children }) => {
       setMemberships([]);
       setActiveClinicId(null);
       setStorageQuota(null);
+      setEmbedScope(null);
       setLoading(false);
       return null;
     }
@@ -53,6 +97,7 @@ export const AuthProvider = ({ children }) => {
         setMemberships([]);
         setActiveClinicId(null);
         setStorageQuota(null);
+        setEmbedScope(null);
         return null;
       }
       const data = await response.json();
@@ -110,6 +155,7 @@ export const AuthProvider = ({ children }) => {
     setMemberships([]);
     setActiveClinicId(null);
     setStorageQuota(null);
+    setEmbedScope(null);
   }, []);
 
   const activeClinic = useMemo(
@@ -124,6 +170,9 @@ export const AuthProvider = ({ children }) => {
       activeClinic,
       setActiveClinicId,
       storageQuota,
+      embedScope,
+      isEmbedMode: embedState.embedMode,
+      embedPatientRef: embedState.embedPatientRef,
       loading,
       isAuthenticated: Boolean(user),
       refreshProfile,
@@ -131,7 +180,19 @@ export const AuthProvider = ({ children }) => {
       register,
       logout,
     }),
-    [user, memberships, activeClinic, storageQuota, loading, refreshProfile, login, register, logout],
+    [
+      user,
+      memberships,
+      activeClinic,
+      storageQuota,
+      embedScope,
+      embedState,
+      loading,
+      refreshProfile,
+      login,
+      register,
+      logout,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -363,6 +363,7 @@ pub fn check_case_access(
     header: &CaseHeaderRow,
     write: bool,
 ) -> Result<(), ApiError> {
+    user.enforce_embed_case(header.id, write)?;
     let mut clinic_ids = Vec::new();
     if let Some(cid) = header.patient_clinic_id {
         clinic_ids.push(cid);

@@ -70,6 +70,7 @@ pub async fn require_study_access(
     study_id: i64,
     action: StudyAction,
 ) -> Result<ResolvedStudyAccess, ApiError> {
+    user.enforce_embed_study(study_id, action)?;
     let row = sqlx::query_as::<_, StudyAccessRow>(
         r#"
         SELECT s.id,
@@ -130,6 +131,7 @@ pub async fn require_patient_access(
     patient_id: i64,
     write: bool,
 ) -> Result<ResolvedPatientAccess, ApiError> {
+    user.enforce_embed_patient(patient_id, write)?;
     let row = sqlx::query_as::<_, PatientAccessRow>(
         r#"
         SELECT id, owner_user_id, clinic_id

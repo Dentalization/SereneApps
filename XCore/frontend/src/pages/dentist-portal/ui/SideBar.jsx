@@ -1,11 +1,28 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import AppIcon from '../../../components/AppIcon';
 import { useAuth } from '../../../contexts/AuthContext';
 
 const SideBar = () => {
-  const { user, memberships, activeClinic, storageQuota, logout } = useAuth();
+  const { user, memberships, activeClinic, storageQuota, isEmbedMode, logout } = useAuth();
   const location = useLocation();
+
+  useEffect(() => {
+    if (!isEmbedMode) return undefined;
+    const prev = document.documentElement.style.getPropertyValue('--sidebar-width');
+    document.documentElement.style.setProperty('--sidebar-width', '0px');
+    return () => {
+      if (prev) {
+        document.documentElement.style.setProperty('--sidebar-width', prev);
+      } else {
+        document.documentElement.style.removeProperty('--sidebar-width');
+      }
+    };
+  }, [isEmbedMode]);
+
+  if (isEmbedMode) {
+    return null;
+  }
   const hasClinicReadOnly = memberships.some((m) =>
     ['clinic_owner', 'clinical_director', 'authorized_clinic_doctor', 'clinic_admin_xcore'].includes(
       m.role,

@@ -293,6 +293,7 @@ pub async fn upload_study(
     user: AuthenticatedUser,
     mut multipart: Multipart,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    user.enforce_embed_write()?;
     let pool = state.require_db()?;
 
     let folder_name = format!("study_{}_{}", user.id, Uuid::new_v4().simple());
