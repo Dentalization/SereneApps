@@ -107,6 +107,7 @@ async fn study_upload_gallery_assign_patient_and_delete_lifecycle() {
         jwt_secret: "phase4-studies-secret".to_string(),
         allowed_origins: vec!["http://localhost:5174".to_string()],
         embed_frame_ancestors: "'self'".to_string(),
+        frontend_dist_dir: None,
     };
     let app = build_router(AppState::new(cfg, Some(pool.clone())));
 

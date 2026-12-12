@@ -82,6 +82,7 @@ async fn preflight_staleness_and_immutable_pdf_versioning_lifecycle() {
         jwt_secret: "phase5-reports-secret".to_string(),
         allowed_origins: vec!["http://localhost:5174".to_string()],
         embed_frame_ancestors: "'self'".to_string(),
+        frontend_dist_dir: None,
     };
     let app = build_router(AppState::new(cfg, Some(pool.clone())));
 

@@ -65,6 +65,7 @@ async fn csp_frame_ancestors_and_embed_token_scope_readonly_and_expiry() {
         jwt_secret: jwt_secret.clone(),
         allowed_origins: vec!["http://localhost:5174".to_string()],
         embed_frame_ancestors: "'self' https://emr.example.com".to_string(),
+        frontend_dist_dir: None,
     };
     let app = build_router(AppState::new(cfg, Some(pool.clone())));
     let tag = Uuid::new_v4().to_string();

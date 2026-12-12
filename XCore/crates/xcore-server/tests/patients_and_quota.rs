@@ -21,6 +21,7 @@ fn test_config() -> ServerConfig {
         jwt_secret: "phase2-patients-quota-test-secret".to_string(),
         allowed_origins: vec!["http://localhost:5174".to_string()],
         embed_frame_ancestors: "'self'".to_string(),
+        frontend_dist_dir: None,
     }
 }
 

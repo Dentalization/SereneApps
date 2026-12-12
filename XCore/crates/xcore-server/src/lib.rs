@@ -25,6 +25,7 @@ use axum::{Json, Router};
 use serde::Serialize;
 use sqlx::PgPool;
 use tower_http::cors::CorsLayer;
+use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
 use crate::config::ServerConfig;
@@ -71,8 +72,9 @@ pub struct HealthResponse {
 
 pub fn build_router(state: AppState) -> Router {
     let cors = build_cors_layer(&state.config.allowed_origins);
+    let frontend_dist_dir = state.config.frontend_dist_dir.clone();
 
-    Router::new()
+    let mut router = Router::new()
         .route("/api/v1/health", get(health_check))
         .route("/api/v1/auth/register", post(auth::register))
         .route("/api/v1/auth/login", post(auth::login))
@@ -251,6 +253,17 @@ pub fn build_router(state: AppState) -> Router {
             get(webhooks::list_webhook_deliveries),
         )
         .route("/ws/conversion-status", get(conversion::ws_conversion_status))
+        .route("/api/{*rest}", axum::routing::any(api_not_found));
+
+    if let Some(dist_dir) = frontend_dist_dir {
+        if dist_dir.is_dir() {
+            let index_file = dist_dir.join("index.html");
+            let spa_service = ServeDir::new(&dist_dir).fallback(ServeFile::new(index_file));
+            router = router.fallback_service(spa_service);
+        }
+    }
+
+    router
         .layer(middleware::from_fn_with_state(
             state.clone(),
             apply_security_headers,
@@ -258,6 +271,10 @@ pub fn build_router(state: AppState) -> Router {
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+async fn api_not_found() -> ApiError {
+    ApiError::not_found("route_not_found", "API endpoint not found")
 }
 
 async fn apply_security_headers(
