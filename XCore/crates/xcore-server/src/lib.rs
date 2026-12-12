@@ -1,4 +1,5 @@
 pub mod access_policy;
+pub mod analysis_cases;
 pub mod annotations;
 pub mod auth;
 pub mod config;
@@ -121,6 +122,16 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/x-core/share/{token}/validate",
             get(shares::validate_public_share),
+        )
+        .route(
+            "/api/v1/x-core/analysis-cases",
+            get(analysis_cases::list_cases).post(analysis_cases::create_case),
+        )
+        .route(
+            "/api/v1/x-core/analysis-cases/{case_id}",
+            get(analysis_cases::get_case)
+                .put(analysis_cases::update_case)
+                .delete(analysis_cases::delete_case),
         )
         .route(
             "/api/v1/x-core/studies/{id}/patient",
