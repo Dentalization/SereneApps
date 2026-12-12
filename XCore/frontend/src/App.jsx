@@ -5,9 +5,7 @@ import { LanguageProvider } from './contexts/LanguageContext';
 import { ToastProvider } from './contexts/ToastContext';
 import LoginPage from './pages/auth/LoginPage';
 import RegisterPage from './pages/auth/RegisterPage';
-import PatientsPage from './pages/patients/PatientsPage';
 import XCore from './pages/dentist-portal/x-core';
-import ClinicXCore from './pages/clinic-portal/x-core';
 import SharedStudyView from './pages/dentist-portal/x-core/SharedStudyView';
 
 function ProtectedRoute({ children }) {
@@ -69,22 +67,6 @@ export default function App() {
                 element={
                   <ProtectedRoute>
                     <WorkspaceEntry />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/patients"
-                element={
-                  <ProtectedRoute>
-                    <PatientsPage />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/clinic"
-                element={
-                  <ProtectedRoute>
-                    <ClinicXCore />
                   </ProtectedRoute>
                 }
               />

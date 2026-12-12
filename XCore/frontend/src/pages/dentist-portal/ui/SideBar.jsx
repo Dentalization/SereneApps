@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Icon from '../../../components/AppIcon';
 import { useAuth } from '../../../contexts/AuthContext';
 
@@ -8,13 +8,11 @@ const THEME_STORAGE_KEY = 'xcore.theme';
 
 const SideBar = () => {
   const navigate = useNavigate();
-  const location = useLocation();
-  const { user, memberships, activeClinic, storageQuota, isEmbedMode, logout } = useAuth();
+  const { user, storageQuota, isEmbedMode, logout } = useAuth();
 
   const [isCollapsed, setIsCollapsed] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches,
   );
-  const [searchQuery, setSearchQuery] = useState('');
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isDark, setIsDark] = useState(() => {
     if (typeof window === 'undefined') return false;
@@ -24,12 +22,6 @@ const SideBar = () => {
     return document.documentElement.classList.contains('dark');
   });
   const userMenuRef = useRef(null);
-
-  const hasClinicReadOnly = memberships.some((m) =>
-    ['clinic_owner', 'clinical_director', 'authorized_clinic_doctor', 'clinic_admin_xcore'].includes(
-      m.role,
-    ),
-  );
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
@@ -70,49 +62,9 @@ const SideBar = () => {
     return () => mobileQuery.removeEventListener('change', collapseForMobile);
   }, []);
 
-  const menuItems = useMemo(() => {
-    const items = [
-      {
-        id: 'x-core',
-        label: 'X-Core',
-        icon: 'Cpu',
-        path: '/',
-        description: 'Clinical Imaging Workspace',
-      },
-      {
-        id: 'patients',
-        label: 'Patients',
-        icon: 'Users',
-        path: '/patients',
-        description: 'Patient Management',
-      },
-      ...(hasClinicReadOnly
-        ? [
-            {
-              id: 'clinic-portal',
-              label: 'Clinic Portal',
-              icon: 'Building2',
-              path: '/clinic',
-              description: 'Read-only Clinic Scope',
-            },
-          ]
-        : []),
-    ];
-
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (item) =>
-        item.label.toLowerCase().includes(q) || item.description.toLowerCase().includes(q),
-    );
-  }, [hasClinicReadOnly, searchQuery]);
-
   if (isEmbedMode) {
     return null;
   }
-
-  const isActive = (path) =>
-    path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
 
   const formatGb = (bytes) => `${((Number(bytes) || 0) / 1024 ** 3).toFixed(2)} GB`;
 
@@ -160,7 +112,7 @@ const SideBar = () => {
                 {!isCollapsed && (
                   <div>
                     <h1 className="text-lg font-semibold text-primary">X-Core</h1>
-                    <p className="text-xs text-secondary">Dental Portal</p>
+                    <p className="text-xs text-secondary">Dentist Workspace</p>
                   </div>
                 )}
               </div>
@@ -178,65 +130,38 @@ const SideBar = () => {
             </div>
           </div>
 
-          {/* Search */}
-          {!isCollapsed && (
-            <div className="px-4 py-3">
-              <div className="relative">
-                <Icon name="Search" size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-                <input
-                  type="text"
-                  placeholder="Search..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2 text-sm rounded-lg border border-primary bg-surface text-primary focus:outline-none focus:ring-2 focus:ring-accent focus:border-accent"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Navigation */}
+          {/* Single-Feature Workspace Indicator */}
           <nav className="flex-1 px-3 py-4 overflow-y-auto bg-surface-elevated">
-            <div className={isCollapsed ? 'space-y-2' : 'space-y-1'}>
-              {menuItems.map((item) => {
-                const active = isActive(item.path);
-                return (
-                  <div key={item.path} className="relative group">
-                    <button
-                      type="button"
-                      onClick={() => navigate(item.path)}
-                      className={`w-full flex items-center rounded-lg transition-colors ${
-                        isCollapsed ? 'justify-center p-3' : 'px-3 py-2.5 space-x-3'
-                      } ${
-                        active
-                          ? 'bg-accent text-white'
-                          : 'text-muted hover:bg-accent hover:bg-opacity-15 hover:text-primary'
-                      }`}
-                      title={isCollapsed ? item.label : undefined}
-                    >
-                      <div className="w-5 h-5 flex items-center justify-center">
-                        <Icon name={item.icon} size={20} />
-                      </div>
-                      {!isCollapsed && (
-                        <div className="flex-1 text-left">
-                          <div className="font-medium text-sm">{item.label}</div>
-                          <div className="text-xs opacity-70">{item.description}</div>
-                        </div>
-                      )}
-                    </button>
-
-                    {isCollapsed && (
-                      <div className="absolute left-full ml-2 top-1/2 -translate-y-1/2 px-2 py-1.5 text-xs rounded-md shadow-theme-lg opacity-0 group-hover:opacity-100 pointer-events-none whitespace-nowrap z-50 bg-surface-elevated border border-primary text-primary">
-                        <div className="font-medium">{item.label}</div>
-                        <div className="text-xs opacity-70 mt-0.5">{item.description}</div>
-                      </div>
-                    )}
+            <div className="relative group">
+              <button
+                type="button"
+                onClick={() => navigate('/')}
+                className={`w-full flex items-center rounded-lg bg-accent text-white ${
+                  isCollapsed ? 'justify-center p-3' : 'px-3 py-2.5 space-x-3'
+                }`}
+                title={isCollapsed ? 'X-Core Workspace' : undefined}
+              >
+                <div className="w-5 h-5 flex items-center justify-center">
+                  <Icon name="Cpu" size={20} />
+                </div>
+                {!isCollapsed && (
+                  <div className="flex-1 text-left">
+                    <div className="font-medium text-sm">X-Core</div>
+                    <div className="text-xs opacity-75">Clinical Imaging Workspace</div>
                   </div>
-                );
-              })}
+                )}
+              </button>
+
+              {isCollapsed && (
+                <div className="absolute left-full ml-2 top-1/2 -translate-y-1/2 px-2 py-1.5 text-xs rounded-md shadow-theme-lg opacity-0 group-hover:opacity-100 pointer-events-none whitespace-nowrap z-50 bg-surface-elevated border border-primary text-primary">
+                  <div className="font-medium">X-Core</div>
+                  <div className="text-xs opacity-70 mt-0.5">Clinical Imaging Workspace</div>
+                </div>
+              )}
             </div>
           </nav>
 
-          {/* Footer */}
+          {/* Footer: Storage Quota, Theme Toggle & Dentist Profile */}
           <div className="border-t border-primary p-4 space-y-3 bg-surface-elevated">
             {!isCollapsed && storageQuota && (
               <div className="rounded-lg border border-primary bg-surface px-3 py-2 text-xs">
@@ -250,7 +175,6 @@ const SideBar = () => {
               </div>
             )}
 
-            {/* Theme Toggle */}
             <button
               type="button"
               onClick={() => setIsDark((prev) => !prev)}
@@ -265,7 +189,6 @@ const SideBar = () => {
               )}
             </button>
 
-            {/* User Profile */}
             <div className="relative" ref={userMenuRef}>
               <button
                 type="button"
@@ -284,7 +207,7 @@ const SideBar = () => {
                       ? 'rgba(148,163,184,.2)'
                       : 'rgba(156,163,175,.3)',
                 }}
-                title={isCollapsed ? 'User Menu' : undefined}
+                title={isCollapsed ? 'Dentist Account' : undefined}
               >
                 <Icon name="User" size={isCollapsed ? 26 : 22} style={{ color: '#A08A48' }} />
                 {!isCollapsed && (
@@ -293,7 +216,7 @@ const SideBar = () => {
                       {user?.name || user?.email || 'Loading...'}
                     </p>
                     <p className={`text-xs truncate ${isDark ? 'text-slate-400' : 'text-gray-500'}`}>
-                      {activeClinic ? `${activeClinic.clinic_name}` : 'Dentist'}
+                      Dentist
                     </p>
                   </div>
                 )}
