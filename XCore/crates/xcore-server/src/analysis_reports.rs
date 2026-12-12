@@ -568,6 +568,35 @@ pub async fn generate_report(
         return Err(err);
     }
 
+    let external_patient_ref: Option<String> = sqlx::query_scalar(
+        "SELECT external_patient_ref FROM xcore_patients WHERE id = $1",
+    )
+    .bind(header.patient_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+
+    crate::webhooks::enqueue_webhook_event(
+        pool,
+        user.id,
+        header.patient_clinic_id.or(header.creator_clinic_id),
+        "report.generated",
+        json!({
+            "event": "report.generated",
+            "external_patient_ref": external_patient_ref,
+            "patient_id": header.patient_id,
+            "case_id": case_id,
+            "report_id": report_id,
+            "report_version": version,
+            "status": normalized_status,
+            "download_url": format!("/api/v1/x-core/analysis-cases/{case_id}/reports/{report_id}/pdf"),
+            "sha256_checksum": pdf_checksum,
+            "generated_at": generated_at,
+        }),
+    )
+    .await;
+
     Ok((
         StatusCode::CREATED,
         Json(json!({

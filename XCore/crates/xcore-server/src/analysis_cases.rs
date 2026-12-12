@@ -672,6 +672,22 @@ pub async fn create_case(
     }
     tx.commit().await?;
 
+    crate::webhooks::enqueue_webhook_event(
+        pool,
+        user.id,
+        user.active_clinic_id(),
+        "case.updated",
+        json!({
+            "event": "case.updated",
+            "action": "created",
+            "case_id": case_id,
+            "patient_id": payload.patient_id,
+            "title": title,
+            "status": status,
+        }),
+    )
+    .await;
+
     let detail = load_case_detail_json(pool, case_id).await?;
     Ok((StatusCode::CREATED, Json(json!({ "case": detail }))))
 }
@@ -761,6 +777,22 @@ pub async fn update_case(
     }
 
     tx.commit().await?;
+
+    crate::webhooks::enqueue_webhook_event(
+        pool,
+        user.id,
+        header.patient_clinic_id.or(header.creator_clinic_id),
+        "case.updated",
+        json!({
+            "event": "case.updated",
+            "action": "updated",
+            "case_id": case_id,
+            "patient_id": header.patient_id,
+            "title": title,
+            "status": status,
+        }),
+    )
+    .await;
 
     let detail = load_case_detail_json(pool, case_id).await?;
     Ok(Json(json!({ "case": detail })))

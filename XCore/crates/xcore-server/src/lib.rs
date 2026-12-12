@@ -12,6 +12,7 @@ pub mod patients;
 pub mod shares;
 pub mod storage_quota;
 pub mod studies;
+pub mod webhooks;
 
 use std::sync::Arc;
 
@@ -236,6 +237,18 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/x-core/image/{study_id}/{series_uid}",
             get(imaging::get_2d_image),
+        )
+        .route(
+            "/api/v1/webhooks",
+            get(webhooks::list_webhooks).post(webhooks::create_webhook),
+        )
+        .route(
+            "/api/v1/webhooks/{id}",
+            axum::routing::patch(webhooks::update_webhook).delete(webhooks::delete_webhook),
+        )
+        .route(
+            "/api/v1/webhooks/{id}/deliveries",
+            get(webhooks::list_webhook_deliveries),
         )
         .route("/ws/conversion-status", get(conversion::ws_conversion_status))
         .layer(middleware::from_fn_with_state(
