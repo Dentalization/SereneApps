@@ -287,6 +287,50 @@ pub async fn load_storage_quota_summary(
     })
 }
 
+pub async fn authenticate_token_str(
+    state: &AppState,
+    token: &str,
+) -> Result<AuthenticatedUser, ApiError> {
+    let claims = decode_access_token(&state.config.jwt_secret, token)?;
+    let user_id: i64 = claims
+        .sub
+        .parse()
+        .map_err(|_| ApiError::unauthorized("invalid_token", "Invalid token subject"))?;
+
+    let pool = state.require_db()?;
+
+    let user = sqlx::query_as::<_, UserRow>(
+        r#"
+        SELECT id, email, password_hash, full_name, roles, title, specialization,
+               phone, avatar_url, is_active
+        FROM xcore_users
+        WHERE id = $1
+        "#,
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| ApiError::unauthorized("invalid_token", "Invalid access token"))?;
+
+    if !user.is_active {
+        return Err(ApiError::unauthorized(
+            "account_inactive",
+            "User account is inactive",
+        ));
+    }
+
+    let memberships = load_memberships(pool, user.id).await?;
+    let active_membership = memberships.into_iter().find(|m| m.is_active);
+
+    Ok(AuthenticatedUser {
+        id: user.id,
+        email: user.email,
+        full_name: user.full_name,
+        roles: user.roles,
+        active_membership,
+    })
+}
+
 impl FromRequestParts<AppState> for AuthenticatedUser {
     type Rejection = ApiError;
 
@@ -306,44 +350,7 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
             .filter(|value| !value.is_empty())
             .ok_or_else(|| ApiError::unauthorized("token_required", "Access token required"))?;
 
-        let claims = decode_access_token(&state.config.jwt_secret, token)?;
-        let user_id: i64 = claims
-            .sub
-            .parse()
-            .map_err(|_| ApiError::unauthorized("invalid_token", "Invalid token subject"))?;
-
-        let pool = state.require_db()?;
-
-        let user = sqlx::query_as::<_, UserRow>(
-            r#"
-            SELECT id, email, password_hash, full_name, roles, title, specialization,
-                   phone, avatar_url, is_active
-            FROM xcore_users
-            WHERE id = $1
-            "#,
-        )
-        .bind(user_id)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| ApiError::unauthorized("invalid_token", "Invalid access token"))?;
-
-        if !user.is_active {
-            return Err(ApiError::unauthorized(
-                "account_inactive",
-                "User account is inactive",
-            ));
-        }
-
-        let memberships = load_memberships(pool, user.id).await?;
-        let active_membership = memberships.into_iter().find(|m| m.is_active);
-
-        Ok(AuthenticatedUser {
-            id: user.id,
-            email: user.email,
-            full_name: user.full_name,
-            roles: user.roles,
-            active_membership,
-        })
+        authenticate_token_str(state, token).await
     }
 }
 

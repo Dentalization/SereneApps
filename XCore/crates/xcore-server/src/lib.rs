@@ -1,15 +1,21 @@
 pub mod access_policy;
+pub mod analysis_cases;
+pub mod analysis_renders;
+pub mod analysis_reports;
+pub mod annotations;
 pub mod auth;
 pub mod config;
 pub mod conversion;
 pub mod error;
 pub mod imaging;
 pub mod patients;
+pub mod shares;
 pub mod storage_quota;
+pub mod studies;
 
 use std::sync::Arc;
 
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, HeaderValue, Method};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -81,6 +87,97 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/storage/quota", get(storage_quota::get_storage_quota))
         .route("/api/v1/x-core/storage", get(storage_quota::get_storage_quota))
         .route(
+            "/api/v1/x-core/upload",
+            post(studies::upload_study).layer(DefaultBodyLimit::max(512 * 1024 * 1024)),
+        )
+        .route("/api/v1/x-core/studies", get(studies::list_studies))
+        .route("/api/v1/x-core/clinic/studies", get(shares::get_clinic_studies))
+        .route(
+            "/api/v1/x-core/studies/{id}",
+            get(studies::get_study_detail).delete(studies::delete_study),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/share/eligible-dentists",
+            get(shares::get_eligible_dentists),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/share",
+            post(shares::create_dentist_share),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/shares/dentists",
+            get(shares::list_dentist_shares),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/shares/dentists/{recipient_id}",
+            axum::routing::delete(shares::revoke_dentist_share),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/shares/public",
+            get(shares::list_public_shares).post(shares::create_public_share),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/shares/public/{share_id}",
+            axum::routing::delete(shares::revoke_public_share),
+        )
+        .route("/api/v1/x-core/share/{token}", get(shares::get_public_shared_study))
+        .route(
+            "/api/v1/x-core/share/{token}/validate",
+            get(shares::validate_public_share),
+        )
+        .route(
+            "/api/v1/x-core/analysis-cases",
+            get(analysis_cases::list_cases).post(analysis_cases::create_case),
+        )
+        .route(
+            "/api/v1/x-core/analysis-cases/{case_id}",
+            get(analysis_cases::get_case)
+                .put(analysis_cases::update_case)
+                .delete(analysis_cases::delete_case),
+        )
+        .route(
+            "/api/v1/x-core/analysis-cases/{case_id}/items/{item_id}/render",
+            axum::routing::put(analysis_renders::save_case_item_render)
+                .layer(DefaultBodyLimit::max(40 * 1024 * 1024)),
+        )
+        .route(
+            "/api/v1/x-core/analysis-cases/{case_id}/items/{item_id}/renders/{render_id}",
+            get(analysis_renders::get_case_item_render),
+        )
+        .route(
+            "/api/v1/x-core/analysis-cases/{case_id}/reports/preflight",
+            get(analysis_reports::preflight_report),
+        )
+        .route(
+            "/api/v1/x-core/analysis-cases/{case_id}/reports",
+            get(analysis_reports::list_reports).post(analysis_reports::generate_report),
+        )
+        .route(
+            "/api/v1/x-core/analysis-cases/{case_id}/reports/{report_id}/pdf",
+            get(analysis_reports::download_report_pdf),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/patient",
+            axum::routing::patch(studies::assign_study_patient),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/annotations",
+            get(annotations::get_study_annotations).post(annotations::save_study_annotations),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/annotations/review",
+            post(annotations::review_study_annotations),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/annotation-snapshots",
+            get(annotations::get_annotation_snapshots)
+                .post(annotations::create_annotation_snapshot),
+        )
+        .route(
+            "/api/v1/x-core/studies/{id}/annotation-snapshots/{snapshot_id}",
+            axum::routing::delete(annotations::delete_annotation_snapshot),
+        )
+        .route(
             "/stream/{study_id}/{view}/{index}",
             get(imaging::stream_slice),
         )
@@ -113,6 +210,29 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/x-core/sr/{study_id}",
             get(imaging::get_structured_report),
+        )
+        .route("/gallery/{study_id}", get(imaging::get_study_gallery))
+        .route(
+            "/api/v1/x-core/gallery/{study_id}",
+            get(imaging::get_study_gallery),
+        )
+        .route("/metadata/{study_id}", get(imaging::get_study_metadata))
+        .route(
+            "/api/v1/x-core/metadata/{study_id}",
+            get(imaging::get_study_metadata),
+        )
+        .route("/volume/{study_id}", get(imaging::get_volume_vti))
+        .route(
+            "/api/v1/x-core/volume/{study_id}",
+            get(imaging::get_volume_vti),
+        )
+        .route(
+            "/image/{study_id}/{series_uid}",
+            get(imaging::get_2d_image),
+        )
+        .route(
+            "/api/v1/x-core/image/{study_id}/{series_uid}",
+            get(imaging::get_2d_image),
         )
         .route("/ws/conversion-status", get(conversion::ws_conversion_status))
         .layer(cors)

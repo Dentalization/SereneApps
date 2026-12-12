@@ -264,3 +264,51 @@ impl MmapVolume {
         }
     }
 }
+
+pub fn render_2d_instance_png(path: &Path) -> Result<Vec<u8>, ImagingError> {
+    if let Ok(raw) = std::fs::read(path) {
+        if let Ok(fmt) = image::guess_format(&raw) {
+            if matches!(fmt, image::ImageFormat::Png) {
+                return Ok(raw);
+            }
+            if let Ok(img) = image::load_from_memory_with_format(&raw, fmt) {
+                let mut cursor = Cursor::new(Vec::new());
+                img.write_to(&mut cursor, image::ImageFormat::Png)
+                    .map_err(|e| ImagingError::InvalidInput(format!("PNG encode failed: {e}")))?;
+                return Ok(cursor.into_inner());
+            }
+        }
+    }
+
+    let (pixels, rows, cols) = crate::vti::read_dicom_slice_hu(path)?;
+    if pixels.is_empty() || rows == 0 || cols == 0 {
+        return Err(ImagingError::InvalidInput(
+            "2D DICOM instance contains no pixel data".to_string(),
+        ));
+    }
+
+    let mut min_v = f32::INFINITY;
+    let mut max_v = f32::NEG_INFINITY;
+    for &v in &pixels {
+        if v.is_finite() {
+            if v < min_v {
+                min_v = v;
+            }
+            if v > max_v {
+                max_v = v;
+            }
+        }
+    }
+    let span = (max_v - min_v).max(1.0);
+    let mut luma = Vec::with_capacity(pixels.len());
+    for &v in &pixels {
+        let norm = (((v - min_v) / span) * 255.0).clamp(0.0, 255.0) as u8;
+        luma.push(norm);
+    }
+
+    let mut out = Vec::new();
+    PngEncoder::new(&mut out)
+        .write_image(&luma, cols as u32, rows as u32, ColorType::L8.into())
+        .map_err(|e| ImagingError::InvalidInput(format!("PNG encode failed: {e}")))?;
+    Ok(out)
+}
