@@ -1,10 +1,10 @@
 use std::path::Path;
 
 use dicom_dictionary_std::tags;
-use dicom_object::{open_file, InMemDicomObject};
+use dicom_object::InMemDicomObject;
 use serde::{Deserialize, Serialize};
 
-use crate::dicom::scan_study_directory;
+use crate::dicom::{open_dicom_robust, scan_study_directory};
 use crate::error::ImagingError;
 use crate::types::SeriesClassification;
 
@@ -154,7 +154,7 @@ pub fn extract_structured_reports(study_dir: &Path) -> Result<StructuredReportRe
         .filter(|s| s.classification == SeriesClassification::Sr)
     {
         for inst in &series.instances {
-            let Ok(obj) = open_file(&inst.file_path) else {
+            let Ok(obj) = open_dicom_robust(&inst.file_path) else {
                 continue;
             };
             if manufacturer.is_none() {

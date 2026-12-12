@@ -2,6 +2,7 @@ use std::fs::{self, File};
 use std::io::Cursor;
 use std::path::Path;
 
+use dicom_dictionary_std::tags;
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
 use image::{ColorType, ImageEncoder};
@@ -9,8 +10,9 @@ use memmap2::Mmap;
 use serde::{Deserialize, Serialize};
 use xcore_domain::models::SliceAxis;
 
+use crate::dicom::open_dicom_robust;
 use crate::error::ImagingError;
-use crate::vti::{normalized_to_hu, VolumeCacheMeta};
+use crate::vti::{decode_dicom_frame, normalized_to_hu, VolumeCacheMeta};
 
 #[derive(Debug, Clone, Copy)]
 pub struct WindowLevel {
@@ -265,7 +267,57 @@ impl MmapVolume {
     }
 }
 
+fn parse_first_dicom_float(obj: &dicom_object::DefaultDicomObject, tag: dicom_core::Tag) -> Option<f32> {
+    obj.element(tag)
+        .ok()
+        .and_then(|e| {
+            e.to_float64()
+                .ok()
+                .or_else(|| {
+                    e.to_str()
+                        .ok()?
+                        .split('\\')
+                        .next()?
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                })
+        })
+        .filter(|v| v.is_finite())
+        .map(|v| v as f32)
+}
+
+fn compute_robust_window(values: &[f32]) -> (f32, f32) {
+    let mut finite: Vec<f32> = values.iter().copied().filter(|v| v.is_finite()).collect();
+    if finite.is_empty() {
+        return (0.0, 1.0);
+    }
+    finite.sort_by(|a, b| a.total_cmp(b));
+    let n = finite.len();
+    let p1 = finite[(n as f64 * 0.01) as usize];
+    let p99 = finite[((n as f64 * 0.99) as usize).min(n - 1)];
+    if (p99 - p1) > 1e-3 {
+        return (p1, p99);
+    }
+    let min_v = finite[0];
+    let max_v = finite[n - 1];
+    if (max_v - min_v) > 1e-6 {
+        (min_v, max_v)
+    } else {
+        (min_v, min_v + 1.0)
+    }
+}
+
 pub fn render_2d_instance_png(path: &Path) -> Result<Vec<u8>, ImagingError> {
+    render_2d_instance_png_with_options(path, None, None, None)
+}
+
+pub fn render_2d_instance_png_with_options(
+    path: &Path,
+    frame_index: Option<usize>,
+    wc_override: Option<f32>,
+    ww_override: Option<f32>,
+) -> Result<Vec<u8>, ImagingError> {
     if let Ok(raw) = std::fs::read(path) {
         if let Ok(fmt) = image::guess_format(&raw) {
             if matches!(fmt, image::ImageFormat::Png) {
@@ -280,35 +332,104 @@ pub fn render_2d_instance_png(path: &Path) -> Result<Vec<u8>, ImagingError> {
         }
     }
 
-    let (pixels, rows, cols) = crate::vti::read_dicom_slice_hu(path)?;
-    if pixels.is_empty() || rows == 0 || cols == 0 {
-        return Err(ImagingError::InvalidInput(
-            "2D DICOM instance contains no pixel data".to_string(),
+    let obj = open_dicom_robust(path)?;
+    let num_frames = obj
+        .element(tags::NUMBER_OF_FRAMES)
+        .ok()
+        .and_then(|e| e.to_int::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(1);
+    let target_frame = frame_index.unwrap_or(0).min(num_frames.saturating_sub(1)) as u32;
+
+    let decoded = decode_dicom_frame(&obj, target_frame)?;
+
+    let cols = decoded.cols;
+    let rows = decoded.rows;
+    let samples_per_pixel = decoded.samples_per_pixel;
+    if samples_per_pixel == 3 {
+        let rgb: Vec<u8> = decoded
+            .values
+            .into_iter()
+            .take((cols as usize) * (rows as usize) * 3)
+            .map(|v| v.clamp(0.0, 255.0) as u8)
+            .collect();
+        let mut out = Vec::new();
+        PngEncoder::new(&mut out)
+            .write_image(&rgb, cols, rows, ColorType::Rgb8.into())
+            .map_err(|e| ImagingError::InvalidInput(format!("PNG encode failed: {e}")))?;
+        return Ok(out);
+    }
+
+    let slope = parse_first_dicom_float(&obj, tags::RESCALE_SLOPE)
+        .filter(|&v| v != 0.0)
+        .unwrap_or(1.0);
+    let intercept = parse_first_dicom_float(&obj, tags::RESCALE_INTERCEPT).unwrap_or(0.0);
+    let is_monochrome1 = obj
+        .element(tags::PHOTOMETRIC_INTERPRETATION)
+        .ok()
+        .and_then(|e| e.to_str().ok())
+        .map(|s| s.trim().eq_ignore_ascii_case("MONOCHROME1"))
+        .unwrap_or(false);
+
+    let expected = (cols as usize) * (rows as usize);
+    let pixels: Vec<f32> = if samples_per_pixel == 1 {
+        decoded
+            .values
+            .into_iter()
+            .take(expected)
+            .map(|v| v * slope + intercept)
+            .collect()
+    } else {
+        decoded
+            .values
+            .chunks_exact(samples_per_pixel as usize)
+            .take(expected)
+            .map(|c| c[0] * slope + intercept)
+            .collect()
+    };
+
+    if pixels.len() < expected {
+        return Err(ImagingError::Dicom(
+            "Decoded 2D DICOM pixel data shorter than Rows * Columns".to_string(),
         ));
     }
 
-    let mut min_v = f32::INFINITY;
-    let mut max_v = f32::NEG_INFINITY;
-    for &v in &pixels {
-        if v.is_finite() {
-            if v < min_v {
-                min_v = v;
-            }
-            if v > max_v {
-                max_v = v;
-            }
+    let (p_low, p_high) = compute_robust_window(&pixels);
+    let (low, high) = if let (Some(wc), Some(ww)) = (wc_override, ww_override) {
+        if ww.is_finite() && ww > 0.0 && wc.is_finite() {
+            (wc - ww * 0.5, wc + ww * 0.5)
+        } else {
+            (p_low, p_high)
         }
-    }
-    let span = (max_v - min_v).max(1.0);
-    let mut luma = Vec::with_capacity(pixels.len());
+    } else if let (Some(wc), Some(ww)) = (
+        parse_first_dicom_float(&obj, tags::WINDOW_CENTER),
+        parse_first_dicom_float(&obj, tags::WINDOW_WIDTH),
+    ) {
+        let wl_low = wc - ww * 0.5;
+        let wl_high = wc + ww * 0.5;
+        // Use DICOM W/L only when it is valid and actually overlaps the pixel distribution
+        if ww > 1.0 && wl_high > p_low && wl_low < p_high {
+            (wl_low, wl_high)
+        } else {
+            (p_low, p_high)
+        }
+    } else {
+        (p_low, p_high)
+    };
+
+    let span = (high - low).max(1e-6);
+    let mut luma = Vec::with_capacity(expected);
     for &v in &pixels {
-        let norm = (((v - min_v) / span) * 255.0).clamp(0.0, 255.0) as u8;
+        let mut norm = (((v - low) / span) * 255.0).clamp(0.0, 255.0) as u8;
+        if is_monochrome1 {
+            norm = 255 - norm;
+        }
         luma.push(norm);
     }
 
     let mut out = Vec::new();
     PngEncoder::new(&mut out)
-        .write_image(&luma, cols as u32, rows as u32, ColorType::L8.into())
+        .write_image(&luma, cols, rows, ColorType::L8.into())
         .map_err(|e| ImagingError::InvalidInput(format!("PNG encode failed: {e}")))?;
     Ok(out)
 }

@@ -3,15 +3,15 @@ use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
 use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
-use dicom_core::value::Value as DicomValue;
 use dicom_dictionary_std::tags;
-use dicom_object::open_file;
+use dicom_pixeldata::PixelDecoder;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::dicom::open_dicom_robust;
 use crate::error::ImagingError;
 use crate::morita::load_jm_volume_normalized;
 use crate::types::SeriesInfo;
@@ -89,94 +89,178 @@ pub fn normalized_to_hu(norm: f32) -> f32 {
     norm * (HU_MAX - HU_MIN) + HU_MIN
 }
 
-pub fn read_dicom_slice_hu(path: &Path) -> Result<(Vec<f32>, usize, usize), ImagingError> {
-    let obj = open_file(path).map_err(|e| ImagingError::Dicom(e.to_string()))?;
+pub struct DecodedDicomFrame {
+    pub cols: u32,
+    pub rows: u32,
+    pub samples_per_pixel: u16,
+    pub values: Vec<f32>,
+}
 
+pub fn decode_dicom_frame(
+    obj: &dicom_object::DefaultDicomObject,
+    frame_index: u32,
+) -> Result<DecodedDicomFrame, ImagingError> {
+    if let Ok(decoded) = obj.decode_pixel_data_frame(frame_index) {
+        let cols = decoded.columns();
+        let rows = decoded.rows();
+        let samples_per_pixel = decoded.samples_per_pixel();
+        if cols == 0 || rows == 0 {
+            return Err(ImagingError::InvalidInput(
+                "DICOM frame has zero dimensions".to_string(),
+            ));
+        }
+        let values = decoded
+            .to_vec::<f32>()
+            .map_err(|e| ImagingError::Dicom(format!("Failed to convert pixels to f32: {e}")))?;
+        return Ok(DecodedDicomFrame {
+            cols,
+            rows,
+            samples_per_pixel,
+            values,
+        });
+    }
+
+    // Fallback for sparse uncompressed DICOM files missing optional attributes
+    // (e.g. PhotometricInterpretation, HighBit, SamplesPerPixel)
     let rows = obj
         .element(tags::ROWS)
-        .map_err(|e| ImagingError::Dicom(format!("Missing Rows: {e}")))?
-        .to_int::<usize>()
+        .map_err(|_| ImagingError::Dicom("Missing Rows tag".to_string()))?
+        .to_int::<u32>()
         .map_err(|e| ImagingError::Dicom(format!("Invalid Rows: {e}")))?;
     let cols = obj
         .element(tags::COLUMNS)
-        .map_err(|e| ImagingError::Dicom(format!("Missing Columns: {e}")))?
-        .to_int::<usize>()
+        .map_err(|_| ImagingError::Dicom("Missing Columns tag".to_string()))?
+        .to_int::<u32>()
         .map_err(|e| ImagingError::Dicom(format!("Invalid Columns: {e}")))?;
+    if cols == 0 || rows == 0 {
+        return Err(ImagingError::InvalidInput(
+            "DICOM frame has zero dimensions".to_string(),
+        ));
+    }
 
     let bits_allocated = obj
         .element(tags::BITS_ALLOCATED)
         .ok()
         .and_then(|e| e.to_int::<u16>().ok())
         .unwrap_or(16);
-    let pixel_rep = obj
+    let pixel_repr = obj
         .element(tags::PIXEL_REPRESENTATION)
         .ok()
         .and_then(|e| e.to_int::<u16>().ok())
         .unwrap_or(0);
+    let samples_per_pixel = obj
+        .element(tags::SAMPLES_PER_PIXEL)
+        .ok()
+        .and_then(|e| e.to_int::<u16>().ok())
+        .filter(|&s| s > 0)
+        .unwrap_or(1);
+
+    let pixel_el = obj
+        .element(tags::PIXEL_DATA)
+        .map_err(|_| ImagingError::Dicom("Missing PixelData tag".to_string()))?;
+    let raw_bytes = pixel_el
+        .to_bytes()
+        .map_err(|e| ImagingError::Dicom(format!("PixelData cannot be decoded as raw bytes: {e}")))?;
+
+    let samples_per_frame = (rows as usize) * (cols as usize) * (samples_per_pixel as usize);
+    let bytes_per_sample = match bits_allocated {
+        8 => 1usize,
+        16 => 2usize,
+        other => {
+            return Err(ImagingError::Dicom(format!(
+                "Unsupported BitsAllocated={other}"
+            )));
+        }
+    };
+    let frame_byte_len = samples_per_frame * bytes_per_sample;
+    let frame_offset = (frame_index as usize) * frame_byte_len;
+    if raw_bytes.len() < frame_offset + frame_byte_len {
+        return Err(ImagingError::Dicom(
+            "PixelData shorter than Rows * Columns * SamplesPerPixel".to_string(),
+        ));
+    }
+    let slice_bytes = &raw_bytes[frame_offset..frame_offset + frame_byte_len];
+
+    let mut values = Vec::with_capacity(samples_per_frame);
+    match (bits_allocated, pixel_repr) {
+        (8, 0) => {
+            for &b in slice_bytes {
+                values.push(b as f32);
+            }
+        }
+        (8, _) => {
+            for &b in slice_bytes {
+                values.push((b as i8) as f32);
+            }
+        }
+        (16, 0) => {
+            for chunk in slice_bytes.chunks_exact(2) {
+                values.push(u16::from_le_bytes([chunk[0], chunk[1]]) as f32);
+            }
+        }
+        (16, _) => {
+            for chunk in slice_bytes.chunks_exact(2) {
+                values.push(i16::from_le_bytes([chunk[0], chunk[1]]) as f32);
+            }
+        }
+        _ => unreachable!(),
+    }
+
+    Ok(DecodedDicomFrame {
+        cols,
+        rows,
+        samples_per_pixel,
+        values,
+    })
+}
+
+pub fn read_dicom_slice_hu(path: &Path) -> Result<(Vec<f32>, usize, usize), ImagingError> {
+    let obj = open_dicom_robust(path)?;
+
     let rescale_slope = obj
         .element(tags::RESCALE_SLOPE)
         .ok()
         .and_then(|e| e.to_float64().ok())
+        .filter(|v| v.is_finite() && *v != 0.0)
         .unwrap_or(1.0) as f32;
     let rescale_intercept = obj
         .element(tags::RESCALE_INTERCEPT)
         .ok()
         .and_then(|e| e.to_float64().ok())
+        .filter(|v| v.is_finite())
         .unwrap_or(0.0) as f32;
 
-    let pixel_el = obj
-        .element(tags::PIXEL_DATA)
-        .map_err(|e| ImagingError::Dicom(format!("Missing PixelData: {e}")))?;
+    let decoded = decode_dicom_frame(&obj, 0)?;
 
-    let raw_bytes: Vec<u8> = match pixel_el.value() {
-        DicomValue::Primitive(prim) => prim.to_bytes().into_owned(),
-        _ => {
-            return Err(ImagingError::Dicom(
-                "Encapsulated/compressed PixelData requires uncompressed transfer syntax"
-                    .to_string(),
-            ));
-        }
-    };
-
+    let cols = decoded.cols as usize;
+    let rows = decoded.rows as usize;
+    let samples_per_pixel = decoded.samples_per_pixel as usize;
     let expected_pixels = rows * cols;
-    let mut hu_pixels = Vec::with_capacity(expected_pixels);
 
-    match bits_allocated {
-        16 => {
-            if raw_bytes.len() < expected_pixels * 2 {
-                return Err(ImagingError::Dicom(
-                    "PixelData shorter than Rows * Columns * 2".to_string(),
-                ));
-            }
-            for chunk in raw_bytes[..expected_pixels * 2].chunks_exact(2) {
-                let raw_val = if pixel_rep == 1 {
-                    i16::from_le_bytes([chunk[0], chunk[1]]) as f32
-                } else {
-                    u16::from_le_bytes([chunk[0], chunk[1]]) as f32
-                };
-                hu_pixels.push(raw_val * rescale_slope + rescale_intercept);
-            }
+    let mut hu_pixels = Vec::with_capacity(expected_pixels);
+    if samples_per_pixel == 1 {
+        for &val in decoded.values.iter().take(expected_pixels) {
+            hu_pixels.push(val * rescale_slope + rescale_intercept);
         }
-        8 => {
-            if raw_bytes.len() < expected_pixels {
-                return Err(ImagingError::Dicom(
-                    "PixelData shorter than Rows * Columns".to_string(),
-                ));
-            }
-            for &byte in &raw_bytes[..expected_pixels] {
-                let raw_val = if pixel_rep == 1 {
-                    (byte as i8) as f32
-                } else {
-                    byte as f32
-                };
-                hu_pixels.push(raw_val * rescale_slope + rescale_intercept);
-            }
+    } else {
+        for chunk in decoded
+            .values
+            .chunks_exact(samples_per_pixel)
+            .take(expected_pixels)
+        {
+            let luma = if samples_per_pixel >= 3 {
+                0.299 * chunk[0] + 0.587 * chunk[1] + 0.114 * chunk[2]
+            } else {
+                chunk[0]
+            };
+            hu_pixels.push(luma * rescale_slope + rescale_intercept);
         }
-        other => {
-            return Err(ImagingError::Dicom(format!(
-                "Unsupported BitsAllocated: {other}"
-            )));
-        }
+    }
+
+    if hu_pixels.len() < expected_pixels {
+        return Err(ImagingError::Dicom(
+            "Decoded PixelData shorter than Rows * Columns".to_string(),
+        ));
     }
 
     Ok((hu_pixels, cols, rows))

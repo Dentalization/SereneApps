@@ -241,6 +241,22 @@ pub fn build_router(state: AppState) -> Router {
             get(imaging::get_2d_image),
         )
         .route(
+            "/thumbnail/{study_id}/{series_uid}",
+            get(imaging::get_series_thumbnail),
+        )
+        .route(
+            "/api/v1/x-core/thumbnail/{study_id}/{series_uid}",
+            get(imaging::get_series_thumbnail),
+        )
+        .route(
+            "/thumb/{study_id}/{series_uid}",
+            get(imaging::get_series_thumbnail),
+        )
+        .route(
+            "/api/v1/x-core/thumb/{study_id}/{series_uid}",
+            get(imaging::get_series_thumbnail),
+        )
+        .route(
             "/api/v1/webhooks",
             get(webhooks::list_webhooks).post(webhooks::create_webhook),
         )
