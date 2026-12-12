@@ -81,6 +81,16 @@ export default defineConfig({
         changeOrigin: true,
         secure: false,
       },
+      '/thumbnail/': {
+        target: backendTarget,
+        changeOrigin: true,
+        secure: false,
+      },
+      '/thumb/': {
+        target: backendTarget,
+        changeOrigin: true,
+        secure: false,
+      },
     },
   },
 });

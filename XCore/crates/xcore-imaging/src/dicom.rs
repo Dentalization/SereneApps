@@ -1,10 +1,16 @@
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::Read;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use dicom_dictionary_std::tags;
-use dicom_object::{open_file, DefaultDicomObject};
+use dicom_object::file::ReadPreamble;
+use dicom_object::{
+    open_file, DefaultDicomObject, FileMetaTableBuilder, InMemDicomObject, OpenFileOptions,
+};
+use dicom_transfer_syntax_registry::entries::{
+    EXPLICIT_VR_LITTLE_ENDIAN, IMPLICIT_VR_LITTLE_ENDIAN,
+};
 use rayon::prelude::*;
 use walkdir::WalkDir;
 use xcore_domain::models::{SourceInstanceKey, SourceKind};
@@ -15,8 +21,10 @@ use crate::types::{
     InstanceInfo, PatientMetadata, ScannedStudy, SeriesClassification, SeriesInfo, StudyMetadata,
 };
 
-const NATIVE_2D_MODALITIES: &[&str] = &["DX", "PX", "CR", "IO", "RG", "MG", "XA", "XC", "OT", "SC"];
-const NATIVE_3D_MODALITIES: &[&str] = &["CT", "MR", "PT", "NM", "US"];
+const NATIVE_2D_MODALITIES: &[&str] = &[
+    "DX", "PX", "CR", "IO", "RG", "MG", "XA", "XC", "OT", "SC", "OP", "RF",
+];
+const NATIVE_3D_MODALITIES: &[&str] = &["CT", "MR", "PT", "NM", "US", "CBCT"];
 const NON_IMAGE_MODALITIES: &[&str] = &[
     "PR", "KO", "RTSTRUCT", "RTPLAN", "RTDOSE", "REG", "SEG", "DOC", "AU", "ECG",
 ];
@@ -26,7 +34,75 @@ const IGNORED_EXTENSIONS: &[&str] = &[
     "sql", "md", "tif", "tiff", "vol", "pdf",
 ];
 
-const STATIC_2D_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "bmp"];
+const STATIC_2D_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "bmp", "webp"];
+
+/// Opens both standard Part-10 DICOM files (128-byte preamble + `DICM` + File Meta Group 0002)
+/// and legacy headerless raw datasets (e.g., J.Morita Implicit VR Little Endian starting directly
+/// at tag `(0008,xxxx)`), wrapping raw datasets with a valid synthetic FileMetaTable so downstream
+/// `dicom-pixeldata` decoding works uniformly.
+pub fn open_dicom_robust(path: &Path) -> Result<DefaultDicomObject, ImagingError> {
+    if let Ok(obj) = open_file(path) {
+        return Ok(obj);
+    }
+
+    if let Ok(obj) = OpenFileOptions::new()
+        .read_preamble(ReadPreamble::Never)
+        .open_file(path)
+    {
+        return Ok(obj);
+    }
+
+    for ts in [
+        IMPLICIT_VR_LITTLE_ENDIAN.erased(),
+        EXPLICIT_VR_LITTLE_ENDIAN.erased(),
+    ] {
+        let Ok(file) = File::open(path) else {
+            return Err(ImagingError::InvalidInput(format!(
+                "Cannot open DICOM file: {}",
+                path.display()
+            )));
+        };
+        if let Ok(in_mem) = InMemDicomObject::read_dataset_with_ts(BufReader::new(file), &ts) {
+            let looks_like_dicom = in_mem.element(tags::MODALITY).is_ok()
+                || in_mem.element(tags::SOP_CLASS_UID).is_ok()
+                || in_mem.element(tags::SERIES_INSTANCE_UID).is_ok()
+                || in_mem.element(tags::PIXEL_DATA).is_ok()
+                || in_mem.element(tags::ROWS).is_ok();
+            if !looks_like_dicom {
+                continue;
+            }
+
+            let sop_class = in_mem
+                .element(tags::SOP_CLASS_UID)
+                .ok()
+                .and_then(|e| e.to_str().ok())
+                .map(|s| s.trim().trim_end_matches('\0').to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "1.2.840.10008.5.1.4.1.1.2".to_string());
+            let sop_inst = in_mem
+                .element(tags::SOP_INSTANCE_UID)
+                .ok()
+                .and_then(|e| e.to_str().ok())
+                .map(|s| s.trim().trim_end_matches('\0').to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "1.2.826.0.1.3680043.8.498.1".to_string());
+
+            let meta = FileMetaTableBuilder::new()
+                .media_storage_sop_class_uid(sop_class)
+                .media_storage_sop_instance_uid(sop_inst)
+                .transfer_syntax(ts.uid());
+
+            if let Ok(file_obj) = in_mem.with_meta(meta) {
+                return Ok(file_obj);
+            }
+        }
+    }
+
+    Err(ImagingError::Dicom(format!(
+        "Unable to parse DICOM file (standard or headerless): {}",
+        path.display()
+    )))
+}
 
 pub fn classify_series(
     num_files: usize,
@@ -49,11 +125,19 @@ pub fn classify_series(
         return SeriesClassification::TwoD;
     }
 
-    if NATIVE_3D_MODALITIES.contains(&mod_upper.as_str()) || num_files > 10 {
-        return SeriesClassification::ThreeD;
+    if NATIVE_3D_MODALITIES.contains(&mod_upper.as_str()) {
+        return if num_files > 1 {
+            SeriesClassification::ThreeD
+        } else {
+            SeriesClassification::TwoD
+        };
     }
 
-    SeriesClassification::TwoD
+    if num_files > 10 {
+        SeriesClassification::ThreeD
+    } else {
+        SeriesClassification::TwoD
+    }
 }
 
 fn detect_intraoral_subtype(desc: &str, proto: &str) -> &'static str {
@@ -91,7 +175,7 @@ pub fn detect_dental_modality(
     if mod_upper == "SR" {
         return "Structured Report".to_string();
     }
-    if matches!(mod_upper.as_str(), "CT" | "MR") || num_slices > 10 {
+    if (matches!(mod_upper.as_str(), "CT" | "MR" | "CBCT") && num_slices > 1) || num_slices > 10 {
         return "CBCT".to_string();
     }
     if ["ceph", "cephalometric", "sefalometri", "cephalogram"]
@@ -244,7 +328,7 @@ struct ParsedDicomFile {
 }
 
 fn parse_single_dicom(path: &Path) -> Option<ParsedDicomFile> {
-    let obj = open_file(path).ok()?;
+    let obj = open_dicom_robust(path).ok()?;
 
     let modality = tag_string(&obj, tags::MODALITY).unwrap_or_default();
     let sop_class_uid = tag_string(&obj, tags::SOP_CLASS_UID);
@@ -260,7 +344,14 @@ fn parse_single_dicom(path: &Path) -> Option<ParsedDicomFile> {
         None
     };
 
-    let ps_vals = tag_f64_vec(&obj, tags::PIXEL_SPACING);
+    let ps_vals = {
+        let primary = tag_f64_vec(&obj, tags::PIXEL_SPACING);
+        if primary.len() >= 2 && primary[0] > 0.0 && primary[1] > 0.0 {
+            primary
+        } else {
+            tag_f64_vec(&obj, tags::IMAGER_PIXEL_SPACING)
+        }
+    };
     let pixel_spacing = if ps_vals.len() >= 2 && ps_vals[0] > 0.0 && ps_vals[1] > 0.0 {
         Some([ps_vals[1], ps_vals[0]])
     } else {
@@ -442,12 +533,30 @@ pub fn scan_study_directory(study_path: &Path) -> Result<ScannedStudy, ImagingEr
             first.sop_class_uid.as_deref(),
         );
 
-        let desc = first
-            .series_description
-            .clone()
-            .unwrap_or_else(|| format!("Series {}", first.series_number.unwrap_or(1)));
+        let raw_desc = first.series_description.clone().unwrap_or_default();
         let proto = first.protocol_name.as_deref().unwrap_or("");
-        let dental_modality = detect_dental_modality(&first.modality, &desc, proto, total_frames);
+        let dental_modality = detect_dental_modality(&first.modality, &raw_desc, proto, total_frames);
+        let desc = if !raw_desc.is_empty() {
+            raw_desc
+        } else if classification == SeriesClassification::ThreeD {
+            if let Some(num) = first.series_number {
+                format!("Series {num} ({dental_modality} 3D Volume)")
+            } else {
+                format!("{dental_modality} 3D Volume")
+            }
+        } else {
+            let file_stem = first
+                .file_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty());
+            match file_stem {
+                Some(stem) if dental_modality.eq_ignore_ascii_case(&first.modality) => {
+                    format!("{} ({stem})", first.modality)
+                }
+                _ => format!("{dental_modality} Radiograph"),
+            }
+        };
 
         // Compute Z-spacing from consecutive ImagePositionPatient if available
         let computed_z_spacing = if files.len() >= 2 {

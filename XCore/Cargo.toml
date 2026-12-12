@@ -25,6 +25,8 @@ chrono = { version = "0.4", features = ["serde"] }
 dicom-core = "0.8"
 dicom-dictionary-std = "0.8"
 dicom-object = "0.8"
+dicom-pixeldata = { version = "0.8", default-features = false, features = ["native", "rayon", "openjp2"] }
+dicom-transfer-syntax-registry = "0.8"
 dotenvy = "0.15"
 flate2 = "1"
 hex = "0.4"
