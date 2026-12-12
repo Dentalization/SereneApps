@@ -1,6 +1,7 @@
 pub mod access_policy;
 pub mod analysis_cases;
 pub mod analysis_renders;
+pub mod analysis_reports;
 pub mod annotations;
 pub mod auth;
 pub mod config;
@@ -142,6 +143,18 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/x-core/analysis-cases/{case_id}/items/{item_id}/renders/{render_id}",
             get(analysis_renders::get_case_item_render),
+        )
+        .route(
+            "/api/v1/x-core/analysis-cases/{case_id}/reports/preflight",
+            get(analysis_reports::preflight_report),
+        )
+        .route(
+            "/api/v1/x-core/analysis-cases/{case_id}/reports",
+            get(analysis_reports::list_reports).post(analysis_reports::generate_report),
+        )
+        .route(
+            "/api/v1/x-core/analysis-cases/{case_id}/reports/{report_id}/pdf",
+            get(analysis_reports::download_report_pdf),
         )
         .route(
             "/api/v1/x-core/studies/{id}/patient",

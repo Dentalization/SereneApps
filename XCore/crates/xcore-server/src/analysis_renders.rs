@@ -28,12 +28,22 @@ pub struct SingleRenderInput {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct SaveRenderRequest {
+pub struct RendersMap {
     #[serde(default, alias = "ANNOTATED", alias = "annotated")]
     pub annotated: Option<SingleRenderInput>,
     #[serde(default, alias = "CLEAN", alias = "clean")]
     pub clean: Option<SingleRenderInput>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SaveRenderRequest {
     #[serde(default)]
+    pub renders: Option<RendersMap>,
+    #[serde(default, alias = "ANNOTATED", alias = "annotated")]
+    pub annotated: Option<SingleRenderInput>,
+    #[serde(default, alias = "CLEAN", alias = "clean")]
+    pub clean: Option<SingleRenderInput>,
+    #[serde(default, alias = "render_data_url")]
     pub data_url: Option<String>,
     #[serde(default)]
     pub metadata: Option<Value>,
@@ -66,7 +76,11 @@ pub async fn save_case_item_render(
     .await?
     .ok_or_else(|| ApiError::not_found("case_item_not_found", "Analysis case item not found"))?;
 
-    let annotated_input = match (payload.annotated, payload.data_url) {
+    let (nested_annotated, nested_clean) = match payload.renders {
+        Some(r) => (r.annotated, r.clean),
+        None => (None, None),
+    };
+    let annotated_input = match (nested_annotated.or(payload.annotated), payload.data_url) {
         (Some(ann), _) => ann,
         (None, Some(data_url)) => SingleRenderInput {
             data_url,
@@ -79,6 +93,7 @@ pub async fn save_case_item_render(
             ))
         }
     };
+    let clean_input_opt = nested_clean.or(payload.clean);
 
     let structured_findings: Vec<StructuredFinding> =
         serde_json::from_value(item.structured_findings.clone()).unwrap_or_default();
@@ -109,7 +124,7 @@ pub async fn save_case_item_render(
 
     let validated_annotated = decode_and_validate_data_url(&annotated_input.data_url)?;
 
-    let clean_bundle = if let Some(clean_input) = payload.clean {
+    let clean_bundle = if let Some(clean_input) = clean_input_opt {
         let clean_meta = normalize_render_metadata(
             &clean_input.metadata,
             &RenderMetadataContext {

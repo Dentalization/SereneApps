@@ -6,8 +6,10 @@ license.workspace = true
 
 [dependencies]
 base64.workspace = true
+flate2.workspace = true
 hex.workspace = true
 image.workspace = true
+pdf-writer.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
